@@ -67,7 +67,7 @@ export function ArchitectureStudioPage() {
       <PageHeader
         eyebrow="Design · build · connect · run"
         title="Applied Architecture"
-        subtitle="Principles and packages for how agents are designed, built, connected, and run consistently across the enterprise."
+        subtitle="Start here for every agent — pick a package, then onboard an existing runtime or build/register a new one. Conformance keeps the estate consistent."
       />
 
       <div className="mb-6 flex flex-wrap gap-2">
@@ -199,10 +199,29 @@ export function ArchitectureStudioPage() {
                 <StatusBadge status={selectedPackage.domain ?? "package"} />
               </div>
 
+              <div className="mt-5 flex flex-wrap gap-2">
+                <Link
+                  to={`/platforms?from_package=${encodeURIComponent(selectedPackage.slug)}`}
+                  className="inline-flex items-center rounded-full bg-[#1d1d1f] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
+                >
+                  Onboard existing (platform sync)
+                </Link>
+                <Link
+                  to={`/onboarding?from_package=${encodeURIComponent(selectedPackage.slug)}`}
+                  className="inline-flex items-center rounded-full border border-[var(--line)] bg-white px-4 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-muted)]"
+                >
+                  Build / register new agent
+                </Link>
+              </div>
+              <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                Onboard = sync AgentCore / cloud agents already running. Build = CI register or catalog for a
+                new deploy, with this package attached automatically.
+              </p>
+
               <div className="mt-6 grid gap-6 md:grid-cols-2">
                 <div>
                   <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
-                    Build
+                    Build guide
                   </h3>
                   <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px]">
                     {(selectedPackage.build_guide.checklist ?? []).map((item) => (
@@ -212,7 +231,7 @@ export function ArchitectureStudioPage() {
                 </div>
                 <div>
                   <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
-                    Connect
+                    Connect plan
                   </h3>
                   <p className="mt-2 font-mono text-[12px] text-[var(--ink-muted)]">
                     {selectedPackage.connect_plan.connector_type}
@@ -225,12 +244,6 @@ export function ArchitectureStudioPage() {
                       <li key={item}>{item}</li>
                     ))}
                   </ul>
-                  <Link
-                    to={`/platforms?from_package=${encodeURIComponent(selectedPackage.slug)}`}
-                    className="mt-3 inline-block text-[13px] text-[var(--accent)] hover:underline"
-                  >
-                    Start on Connected Platforms →
-                  </Link>
                 </div>
               </div>
 

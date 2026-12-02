@@ -427,26 +427,51 @@ async def register_from_ci(
         conn.status = "connected"
         await db.flush()
 
+    from app.services import architecture as architecture_service
+    from app.schemas.architecture import AttachPackageRequest
+
+    arch_pkg = None
+    if body.architecture_package_id or body.architecture_package_slug:
+        await architecture_service.ensure_architecture_catalog(db, tenant_id)
+        if body.architecture_package_id:
+            arch_pkg = await architecture_service.get_package(
+                db, tenant_id=tenant_id, package_id=body.architecture_package_id
+            )
+        elif body.architecture_package_slug:
+            arch_pkg = await architecture_service.find_package_by_slug(
+                db, tenant_id=tenant_id, slug=body.architecture_package_slug
+            )
+            if arch_pkg is None:
+                raise LookupError(
+                    f"Architecture package not found: {body.architecture_package_slug}"
+                )
+
     bp = await blueprint_service.resolve_blueprint(
         db,
         tenant_id=tenant_id,
-        blueprint_id=body.blueprint_id,
+        blueprint_id=body.blueprint_id or (arch_pkg.blueprint_id if arch_pkg else None),
         blueprint_slug=body.blueprint_slug,
     )
-    platform = bp.connector_type if bp else body.connector_type
+    platform = bp.connector_type if bp else (
+        (arch_pkg.connect_plan or {}).get("connector_type") if arch_pkg else body.connector_type
+    ) or body.connector_type
     framework = bp.framework if bp else body.framework
-    domain = body.domain or (bp.default_domain if bp else None)
+    domain = body.domain or (bp.default_domain if bp else None) or (
+        arch_pkg.domain if arch_pkg else None
+    )
     risk = bp.default_risk_class if bp else "medium"
     meta = _git_meta_from_ci(body)
     if bp:
         meta["blueprint_slug"] = bp.slug
+    if arch_pkg:
+        meta["architecture_package_slug"] = arch_pkg.slug
 
     agent, created = await agent_registry.upsert_agent_by_external_id(
         db,
         tenant_id=tenant_id,
         data=AgentCreate(
             name=body.name,
-            platform=platform,
+            platform=str(platform),
             framework=framework,
             external_id=body.external_id,
             owner=body.owner,
@@ -457,6 +482,7 @@ async def register_from_ci(
             risk_class=risk,
             connection_id=conn.id if conn else None,
             blueprint_id=bp.id if bp else None,
+            architecture_package_id=arch_pkg.id if arch_pkg else None,
             invoke_url=body.invoke_url,
             description=body.description,
             metadata=meta,
@@ -464,6 +490,13 @@ async def register_from_ci(
         actor_id=actor_id,
         actor_email=actor_email,
     )
+    if arch_pkg and agent.architecture_package_id != arch_pkg.id:
+        await architecture_service.attach_package_to_agent(
+            db,
+            tenant_id=tenant_id,
+            agent_id=agent.id,
+            body=AttachPackageRequest(package_id=arch_pkg.id),
+        )
     await record_audit(
         db,
         tenant_id=tenant_id,
@@ -479,12 +512,14 @@ async def register_from_ci(
             "git_sha": body.git_sha,
             "pipeline_id": body.pipeline_id,
             "blueprint_id": str(bp.id) if bp else None,
+            "architecture_package_id": str(arch_pkg.id) if arch_pkg else None,
         },
     )
     return CiRegisterResult(
         agent_id=agent.id,
         connection_id=conn.id if conn else None,
         blueprint_id=bp.id if bp else None,
+        architecture_package_id=arch_pkg.id if arch_pkg else None,
         created=created,
         external_id=body.external_id,
         invoke_url=body.invoke_url,
@@ -509,20 +544,47 @@ async def sync_catalog(
         **({"git_sha": body.git_sha} if body.git_sha else {}),
     }
 
+    from app.services import architecture as architecture_service
+    from app.schemas.architecture import AttachPackageRequest
+
+    arch_pkg = None
+    if body.architecture_package_id or body.architecture_package_slug:
+        await architecture_service.ensure_architecture_catalog(db, tenant_id)
+        if body.architecture_package_id:
+            arch_pkg = await architecture_service.get_package(
+                db, tenant_id=tenant_id, package_id=body.architecture_package_id
+            )
+        elif body.architecture_package_slug:
+            arch_pkg = await architecture_service.find_package_by_slug(
+                db, tenant_id=tenant_id, slug=body.architecture_package_slug
+            )
+            if arch_pkg is None:
+                raise LookupError(
+                    f"Architecture package not found: {body.architecture_package_slug}"
+                )
+
     bp = await blueprint_service.resolve_blueprint(
         db,
         tenant_id=tenant_id,
-        blueprint_id=body.blueprint_id,
+        blueprint_id=body.blueprint_id or (arch_pkg.blueprint_id if arch_pkg else None),
         blueprint_slug=body.blueprint_slug,
     )
     if bp:
         git_meta["blueprint_slug"] = bp.slug
+    if arch_pkg:
+        git_meta["architecture_package_slug"] = arch_pkg.slug
+
+    connector_type = body.connector_type
+    if arch_pkg and (arch_pkg.connect_plan or {}).get("connector_type"):
+        # Prefer request body when explicitly set; otherwise package default
+        if body.connector_type == "generic_rest" and not body.agents:
+            connector_type = str(arch_pkg.connect_plan["connector_type"])
 
     conn = await create_connection(
         db,
         tenant_id=tenant_id,
         name=body.name,
-        connector_type=body.connector_type,
+        connector_type=connector_type,
         base_url=body.base_url,
         secret_ref=body.secret_ref,
         metadata=git_meta,
@@ -534,7 +596,7 @@ async def sync_catalog(
 
     try:
         connector = get_connector(
-            body.connector_type,
+            connector_type,
             base_url=_connector_base(body.base_url),
             secret_ref=body.secret_ref,
         )
@@ -553,7 +615,7 @@ async def sync_catalog(
                 {
                     "external_id": entry.external_id,
                     "name": entry.name,
-                    "framework": entry.framework or body.connector_type,
+                    "framework": entry.framework or connector_type,
                     "invoke_url": invoke,
                     "domain": entry.domain or body.domain,
                     "description": entry.description,
@@ -579,17 +641,21 @@ async def sync_catalog(
                 tenant_id=tenant_id,
                 data=AgentCreate(
                     name=str(item.get("name") or body.name),
-                    platform=body.connector_type,
-                    framework=str(item.get("framework") or body.connector_type),
+                    platform=connector_type,
+                    framework=str(item.get("framework") or connector_type),
                     external_id=str(item.get("external_id") or ""),
                     owner=body.owner,
                     team=body.team,
-                    domain=item.get("domain") or body.domain or (bp.default_domain if bp else None),
+                    domain=item.get("domain")
+                    or body.domain
+                    or (bp.default_domain if bp else None)
+                    or (arch_pkg.domain if arch_pkg else None),
                     environment=body.environment,
                     lifecycle_state="registered",
                     risk_class=bp.default_risk_class if bp else "medium",
                     connection_id=conn.id,
                     blueprint_id=bp.id if bp else None,
+                    architecture_package_id=arch_pkg.id if arch_pkg else None,
                     invoke_url=invoke_url,
                     description=item.get("description"),
                     metadata={**git_meta, **(item.get("metadata") or {})},
@@ -597,6 +663,13 @@ async def sync_catalog(
                 actor_id=actor_id,
                 actor_email=actor_email,
             )
+            if arch_pkg:
+                await architecture_service.attach_package_to_agent(
+                    db,
+                    tenant_id=tenant_id,
+                    agent_id=agent.id,
+                    body=AttachPackageRequest(package_id=arch_pkg.id),
+                )
             if created:
                 registered.append(agent.id)
             else:
@@ -622,6 +695,7 @@ async def sync_catalog(
                 "created": len(registered),
                 "updated": len(updated),
                 "git_repo": body.git_repo,
+                "architecture_package_id": str(arch_pkg.id) if arch_pkg else None,
             },
         )
         return CatalogSyncResult(
@@ -630,6 +704,7 @@ async def sync_catalog(
             registered_agent_ids=registered,
             updated_agent_ids=updated,
             status="completed",
+            architecture_package_id=arch_pkg.id if arch_pkg else None,
         )
     except Exception as exc:  # noqa: BLE001
         conn.status = "error"
@@ -645,6 +720,7 @@ async def sync_catalog(
             updated_agent_ids=updated,
             status="failed",
             error=str(exc),
+            architecture_package_id=arch_pkg.id if arch_pkg else None,
         )
 
 

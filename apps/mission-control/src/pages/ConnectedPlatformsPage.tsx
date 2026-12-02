@@ -167,15 +167,35 @@ export function ConnectedPlatformsPage() {
   const sync = useMutation({
     mutationFn: (id: string) =>
       api<ConnectorSyncResult>(`/api/v1/connectors/${id}/sync`, { method: "POST" }),
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
+      let attached = 0;
+      const pkgSlug = fromPackage || packages.data?.find((p) => p.slug === fromPackage)?.slug;
+      const pkg =
+        (packages.data ?? []).find((p) => p.slug === (fromPackage || pkgSlug)) ?? null;
+      if (pkg && res.status === "completed") {
+        const ids = [...(res.registered_agent_ids || []), ...(res.updated_agent_ids || [])];
+        for (const agentId of ids) {
+          try {
+            await api(`/api/v1/architecture/agents/${agentId}/attach`, {
+              method: "POST",
+              body: JSON.stringify({ package_id: pkg.id }),
+            });
+            attached += 1;
+          } catch {
+            /* best-effort attach */
+          }
+        }
+      }
       setSyncMsg(
         res.status === "completed"
-          ? `Synced ${res.registered_agent_ids.length} new, ${res.updated_agent_ids.length} updated`
+          ? `Synced ${res.registered_agent_ids.length} new, ${res.updated_agent_ids.length} updated` +
+              (attached ? ` · attached package to ${attached}` : "")
           : res.error || "Sync failed",
       );
       void qc.invalidateQueries({ queryKey: ["connectors"] });
       void qc.invalidateQueries({ queryKey: ["agents"] });
       void qc.invalidateQueries({ queryKey: ["mission-overview"] });
+      void qc.invalidateQueries({ queryKey: ["architecture-conformance"] });
     },
     onError: (err) => {
       setSyncMsg(err instanceof Error ? err.message : "Sync failed");

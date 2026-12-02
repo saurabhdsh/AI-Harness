@@ -1,5 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Field, inputClass, PageHeader, StatusBadge } from "../components/ui";
@@ -8,6 +8,7 @@ import { InvokeOutcomeTheater } from "../components/InvokeOutcomeTheater";
 import { api, getToken } from "../lib/api";
 import type {
   AgentInvokeResponse,
+  ArchitecturePackage,
   EvaluationRun,
   OnboardingJobResult,
   Trace,
@@ -53,6 +54,8 @@ const DEFAULT_PATH =
 
 export function OnboardingStudioPage() {
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const fromPackage = searchParams.get("from_package") || "";
   const [phase, setPhase] = useState<Phase>("source");
   const [source, setSource] = useState<Source>("ci");
   const [path, setPath] = useState(DEFAULT_PATH);
@@ -66,6 +69,8 @@ export function OnboardingStudioPage() {
   const [detection, setDetection] = useState<Detection | null>(null);
   const [detectError, setDetectError] = useState("");
   const [detecting, setDetecting] = useState(false);
+  const [packageHint, setPackageHint] = useState("");
+  const [architecturePackageSlug, setArchitecturePackageSlug] = useState("");
 
   const [name, setName] = useState("");
   const [connectorType, setConnectorType] = useState("langgraph");
@@ -104,6 +109,31 @@ export function OnboardingStudioPage() {
     queryFn: () =>
       api<{ connectors: ConnectorInfo[]; frameworks: string[] }>("/api/v1/onboarding/frameworks"),
   });
+
+  const packages = useQuery({
+    queryKey: ["architecture-packages"],
+    queryFn: () => api<ArchitecturePackage[]>("/api/v1/architecture/packages"),
+  });
+
+  useEffect(() => {
+    if (!fromPackage || !packages.data) return;
+    const pkg = packages.data.find((p) => p.slug === fromPackage);
+    if (!pkg) return;
+    setArchitecturePackageSlug(pkg.slug);
+    setPackageHint(
+      `Building from architecture package “${pkg.name}”. CI/catalog register will attach this package and score conformance.`,
+    );
+    setSource("ci");
+    setShowLab(false);
+    if (!name) setName(pkg.name);
+    if (pkg.domain) setDomain(pkg.domain);
+    const ct = pkg.connect_plan.connector_type;
+    if (ct) setConnectorType(ct);
+    if (pkg.connect_plan.base_url_hint) setBaseUrl(String(pkg.connect_plan.base_url_hint));
+    if (pkg.blueprint_id) {
+      /* blueprint applied server-side via package slug */
+    }
+  }, [fromPackage, packages.data, name]);
 
   const steps: FlowStep[] = useMemo(
     () =>
@@ -267,6 +297,7 @@ export function OnboardingStudioPage() {
             git_repo: gitRepo || null,
             git_ref: gitRef || null,
             git_sha: gitSha || null,
+            architecture_package_slug: architecturePackageSlug || null,
           }),
         });
         if (sync.status !== "completed") {
@@ -377,6 +408,7 @@ export function OnboardingStudioPage() {
             git_ref: gitRef || null,
             git_sha: gitSha || null,
             create_connection: true,
+            architecture_package_slug: architecturePackageSlug || null,
           }),
         });
         setCiResult(reg);
@@ -539,10 +571,27 @@ export function OnboardingStudioPage() {
         title="Onboarding Studio"
         subtitle="CI post-deploy register or catalog sync (external_id + invoke_url). Cloud platforms live under Connected Platforms. Lab: local path or zip only."
       />
+      {packageHint && (
+        <p className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--bg-muted)] px-4 py-3 text-[13px]">
+          {packageHint}{" "}
+          <Link
+            to={`/architecture?tab=packages&package=${encodeURIComponent(architecturePackageSlug || fromPackage)}`}
+            className="text-[var(--accent)] hover:underline"
+          >
+            View package →
+          </Link>
+        </p>
+      )}
+
       <p className="mb-6 text-[13px] text-[var(--ink-muted)]">
-        For design → build → connect → run consistency, use{" "}
-        <Link to="/architecture" className="text-[var(--accent)] hover:underline">
+        Prefer starting from a package? Open{" "}
+        <Link to="/architecture?tab=packages" className="text-[var(--accent)] hover:underline">
           Applied Architecture
+        </Link>{" "}
+        → <span className="font-medium text-[var(--ink)]">Build / register new agent</span>. To sync an
+        existing cloud agent, use{" "}
+        <Link to="/architecture?tab=packages" className="text-[var(--accent)] hover:underline">
+          Onboard existing
         </Link>
         .
       </p>
@@ -556,9 +605,50 @@ export function OnboardingStudioPage() {
             <div className="mb-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--ink-muted)]">
               1 · Source
             </div>
+            {(packages.data?.length ?? 0) > 0 && (
+              <div className="mb-4">
+                <Field label="Architecture package (recommended)">
+                  <select
+                    className={`${inputClass} mt-1`}
+                    value={architecturePackageSlug}
+                    onChange={(e) => {
+                      const slug = e.target.value;
+                      setArchitecturePackageSlug(slug);
+                      const pkg = (packages.data ?? []).find((p) => p.slug === slug);
+                      if (!pkg) {
+                        setPackageHint("");
+                        return;
+                      }
+                      setPackageHint(`Using package “${pkg.name}” for this registration.`);
+                      if (pkg.domain) setDomain(pkg.domain);
+                      const ct = pkg.connect_plan.connector_type;
+                      if (ct) setConnectorType(ct);
+                      if (pkg.connect_plan.base_url_hint) {
+                        setBaseUrl(String(pkg.connect_plan.base_url_hint));
+                      }
+                      if (!name) setName(pkg.name);
+                    }}
+                  >
+                    <option value="">None — register without package</option>
+                    {(packages.data ?? []).map((p) => (
+                      <option key={p.id} value={p.slug}>
+                        {p.name} ({p.slug})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+            )}
             <p className="mb-3 text-[13px] text-[var(--ink-muted)]">
-              External cloud platforms (Bedrock, Foundry, ServiceNow, …):{" "}
-              <Link to="/platforms" className="font-medium text-[var(--accent)] hover:underline">
+              External cloud platforms (Bedrock AgentCore, Foundry, ServiceNow, …):{" "}
+              <Link
+                to={
+                  architecturePackageSlug
+                    ? `/platforms?from_package=${encodeURIComponent(architecturePackageSlug)}`
+                    : "/platforms"
+                }
+                className="font-medium text-[var(--accent)] hover:underline"
+              >
                 Connected Platforms → Connect → Validate → Sync
               </Link>
             </p>

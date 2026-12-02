@@ -88,6 +88,8 @@ class CiRegisterRequest(BaseModel):
     pipeline_url: str | None = None
     blueprint_id: UUID | None = None
     blueprint_slug: str | None = None
+    architecture_package_id: UUID | None = None
+    architecture_package_slug: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -95,6 +97,7 @@ class CiRegisterResult(BaseModel):
     agent_id: UUID
     connection_id: UUID | None = None
     blueprint_id: UUID | None = None
+    architecture_package_id: UUID | None = None
     created: bool
     external_id: str
     invoke_url: str
@@ -129,6 +132,8 @@ class CatalogSyncRequest(BaseModel):
     git_sha: str | None = None
     blueprint_id: UUID | None = None
     blueprint_slug: str | None = None
+    architecture_package_id: UUID | None = None
+    architecture_package_slug: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -139,3 +144,4 @@ class CatalogSyncResult(BaseModel):
     updated_agent_ids: list[UUID]
     status: str
     error: str | None = None
+    architecture_package_id: UUID | None = None
