@@ -492,7 +492,8 @@ export function AgentProfilePage() {
           </Link>
         </div>
         <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
-          Attach an architecture package, then score design → build → connect → run checks.
+          Principles are applied by attaching a package (a curated set of best practices). Conformance
+          then checks this agent against those principles and tells you what to fix.
         </p>
         {conformance.isLoading && <Skeleton className="mt-3 h-20" />}
         {conformance.data && (
@@ -502,29 +503,42 @@ export function AgentProfilePage() {
               Score {conformance.data.score}
               {conformance.data.package_slug
                 ? ` · ${conformance.data.package_slug}`
-                : " · no package"}
+                : " · no package — attach one below to apply principles"}
             </span>
           </div>
         )}
         {conformance.data && conformance.data.checks.length > 0 && (
-          <ul className="mt-3 space-y-1.5 text-[12px]">
+          <ul className="mt-3 space-y-2 text-[12px]">
             {conformance.data.checks.map((c) => (
               <li
                 key={c.id}
-                className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line-soft)] py-1.5 last:border-0"
+                className="border-b border-[var(--line-soft)] py-2 last:border-0"
               >
-                <span>
-                  <span className="font-medium">{c.label}</span>
-                  <span className="ml-2 text-[var(--ink-muted)]">{c.detail}</span>
-                </span>
-                <StatusBadge status={c.status} />
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <span>
+                    <span className="font-medium">{c.label}</span>
+                    {c.principle_name && (
+                      <span className="ml-2 text-[11px] text-[var(--ink-muted)]">
+                        principle: {c.principle_name}
+                      </span>
+                    )}
+                    <span className="mt-0.5 block text-[var(--ink-muted)]">{c.detail}</span>
+                  </span>
+                  <StatusBadge status={c.status} />
+                </div>
+                {c.status !== "pass" && c.guidance && (
+                  <p className="mt-1 rounded-lg bg-[var(--bg-muted)] px-2.5 py-1.5 text-[11px] text-[var(--ink)]">
+                    <span className="font-medium">Apply: </span>
+                    {c.guidance}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
         )}
         <div className="mt-4 flex flex-wrap items-end gap-2">
           <div className="min-w-[220px] flex-1">
-            <Field label="Attach architecture package">
+            <Field label="Apply principles via package">
               <select
                 className={`${inputClass} mt-1`}
                 value={attachPackageId || a.architecture_package_id || ""}
@@ -545,7 +559,7 @@ export function AgentProfilePage() {
               attachPackage.mutate(attachPackageId || a.architecture_package_id || "")
             }
           >
-            {attachPackage.isPending ? "Saving…" : "Attach"}
+            {attachPackage.isPending ? "Saving…" : "Apply package"}
           </Button>
         </div>
       </section>

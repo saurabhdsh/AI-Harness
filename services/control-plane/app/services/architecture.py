@@ -645,6 +645,8 @@ def _check(
     detail_pass: str,
     detail_fail: str,
     principle_slug: str | None = None,
+    principle_name: str | None = None,
+    guidance: str | None = None,
     severity: str = "should",
 ) -> ConformanceCheck:
     if ok:
@@ -665,8 +667,21 @@ def _check(
         status=status,
         detail=detail,
         principle_slug=principle_slug,
+        principle_name=principle_name,
+        guidance=guidance if status != "pass" else None,
         severity=severity,
     )
+
+
+async def _principle_lookup(
+    db: AsyncSession, *, tenant_id: UUID
+) -> dict[str, ArchitecturePrinciple]:
+    rows = (
+        await db.execute(
+            select(ArchitecturePrinciple).where(ArchitecturePrinciple.tenant_id == tenant_id)
+        )
+    ).scalars().all()
+    return {r.slug: r for r in rows}
 
 
 async def score_agent(
@@ -701,16 +716,27 @@ async def score_agent(
 
     profile = pkg.run_profile or {}
     meta = agent.metadata_ or {}
+    principles = await _principle_lookup(db, tenant_id=tenant_id)
+
+    def princ(slug: str) -> tuple[str | None, str | None]:
+        p = principles.get(slug)
+        if not p:
+            return None, None
+        return p.name, p.guidance
+
     checks: list[ConformanceCheck] = []
 
+    name_, guide = princ("identity-first")
     checks.append(
         _check(
             "owner",
             "Has owner",
             bool(agent.owner),
             detail_pass=f"Owner: {agent.owner}",
-            detail_fail="Owner is missing",
+            detail_fail="Owner is missing — set owner on the agent to satisfy Identity first",
             principle_slug="identity-first",
+            principle_name=name_,
+            guidance=guide,
             severity="must" if profile.get("requires_owner", True) else "should",
         )
     )
@@ -720,12 +746,15 @@ async def score_agent(
             "Has external identity",
             bool(agent.external_id),
             detail_pass=f"external_id={agent.external_id}",
-            detail_fail="external_id is missing",
+            detail_fail="external_id is missing — register with a stable platform/runtime id",
             principle_slug="identity-first",
+            principle_name=name_,
+            guidance=guide,
             severity="must" if profile.get("requires_external_id") else "should",
         )
     )
     if profile.get("requires_invoke_url"):
+        name_, guide = princ("runtime-portability")
         checks.append(
             _check(
                 "invoke_url",
@@ -734,21 +763,27 @@ async def score_agent(
                 detail_pass="invoke_url set",
                 detail_fail="invoke_url is required by run profile",
                 principle_slug="runtime-portability",
+                principle_name=name_,
+                guidance=guide,
                 severity="must",
             )
         )
     if profile.get("requires_connection"):
+        name_, guide = princ("federated-connect")
         checks.append(
             _check(
                 "connection",
                 "Linked to connected platform",
                 bool(agent.connection_id),
                 detail_pass="connection_id set",
-                detail_fail="Agent is not linked to a platform connection",
+                detail_fail="Agent is not linked to a platform connection — sync via Connected Platforms",
                 principle_slug="federated-connect",
+                principle_name=name_,
+                guidance=guide,
                 severity="must",
             )
         )
+    name_, guide = princ("identity-first")
     checks.append(
         _check(
             "risk_class",
@@ -757,22 +792,28 @@ async def score_agent(
             detail_pass=f"risk_class={agent.risk_class}",
             detail_fail="risk_class missing",
             principle_slug="identity-first",
+            principle_name=name_,
+            guidance=guide,
             severity="must",
         )
     )
     if profile.get("requires_eval"):
+        name_, guide = princ("eval-before-promote")
         checks.append(
             _check(
                 "evaluation",
                 "Evaluation status set",
                 agent.evaluation_status not in (None, "", "none"),
                 detail_pass=f"evaluation_status={agent.evaluation_status}",
-                detail_fail="evaluation_status is still none — run Evaluation Lab",
+                detail_fail="evaluation_status is still none — run Evaluation Lab before promote",
                 principle_slug="eval-before-promote",
+                principle_name=name_,
+                guidance=guide,
                 severity="should",
             )
         )
     if profile.get("requires_activity_or_invoke"):
+        name_, guide = princ("observability-by-default")
         has_exec = await _agent_has_execution(db, tenant_id=tenant_id, agent_id=agent.id)
         checks.append(
             _check(
@@ -782,9 +823,12 @@ async def score_agent(
                 detail_pass="At least one execution recorded",
                 detail_fail="No executions yet — invoke once to prove the run path",
                 principle_slug="observability-by-default",
+                principle_name=name_,
+                guidance=guide,
                 severity="should",
             )
         )
+    name_, guide = princ("identity-first")
     for key in pkg.required_metadata_keys or []:
         checks.append(
             _check(
@@ -792,12 +836,15 @@ async def score_agent(
                 f"Metadata key '{key}'",
                 key in meta and meta.get(key) not in (None, ""),
                 detail_pass=f"metadata.{key} present",
-                detail_fail=f"metadata.{key} missing",
+                detail_fail=f"metadata.{key} missing — add required package metadata",
                 principle_slug="identity-first",
+                principle_name=name_,
+                guidance=guide,
                 severity="should",
             )
         )
     if pkg.domain:
+        name_, guide = princ("domain-boundaries")
         domain_ok = bool(agent.domain) and agent.domain.lower() == pkg.domain.lower()
         checks.append(
             _check(
@@ -806,11 +853,13 @@ async def score_agent(
                 domain_ok,
                 detail_pass=f"domain={agent.domain}",
                 detail_fail=(
-                    "Domain missing"
+                    "Domain missing — set agent domain to match the package"
                     if not agent.domain
                     else f"Agent domain '{agent.domain}' differs from package '{pkg.domain}'"
                 ),
                 principle_slug="domain-boundaries",
+                principle_name=name_,
+                guidance=guide,
                 severity="should",
             )
         )

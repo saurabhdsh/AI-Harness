@@ -70,6 +70,22 @@ export function ArchitectureStudioPage() {
         subtitle="Start here for every agent — pick a package, then onboard an existing runtime or build/register a new one. Conformance keeps the estate consistent."
       />
 
+      <div className="mb-6 rounded-2xl border border-[var(--line)] bg-[var(--bg-muted)] px-5 py-4 text-[13px] text-[var(--ink)]">
+        <div className="font-semibold">How principles get applied to an agent</div>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-[var(--ink-muted)]">
+          <li>
+            Choose a <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => setTab("packages")}>package</button> that includes the principles you want (not one-by-one toggles).
+          </li>
+          <li>
+            <span className="font-medium text-[var(--ink)]">Onboard</span> an existing agent or{" "}
+            <span className="font-medium text-[var(--ink)]">build/register</span> a new one from that package.
+          </li>
+          <li>
+            KEEL <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => setTab("conformance")}>conformance</button> scores the agent against those principles (owner, identity, observability, eval, …) and shows how to fix gaps.
+          </li>
+        </ol>
+      </div>
+
       <div className="mb-6 flex flex-wrap gap-2">
         {tabs.map((t) => (
           <button
@@ -93,24 +109,54 @@ export function ArchitectureStudioPage() {
           {principles.isError && <ErrorState error={principles.error} />}
           {principles.data && (
             <div className="space-y-3">
-              {principles.data.map((p) => (
-                <article
-                  key={p.id}
-                  className="rounded-2xl border border-[var(--line)] bg-white p-5 shadow-[var(--shadow-sm)]"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-[15px] font-semibold">{p.name}</h3>
-                    <StatusBadge status={p.severity} />
-                    <span className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
-                      {p.stage} · {p.category}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[13px] text-[var(--ink)]">{p.statement}</p>
-                  {p.guidance && (
-                    <p className="mt-2 text-[12px] text-[var(--ink-muted)]">{p.guidance}</p>
-                  )}
-                </article>
-              ))}
+              {principles.data.map((p) => {
+                const usedBy = (packages.data ?? []).filter((pkg) =>
+                  pkg.principle_slugs.includes(p.slug),
+                );
+                return (
+                  <article
+                    key={p.id}
+                    className="rounded-2xl border border-[var(--line)] bg-white p-5 shadow-[var(--shadow-sm)]"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-semibold">{p.name}</h3>
+                      <StatusBadge status={p.severity} />
+                      <span className="text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
+                        {p.stage} · {p.category}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-[13px] text-[var(--ink)]">{p.statement}</p>
+                    {p.guidance && (
+                      <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                        <span className="font-medium text-[var(--ink)]">How to apply: </span>
+                        {p.guidance}
+                      </p>
+                    )}
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px]">
+                      <span className="text-[var(--ink-muted)]">Apply via package:</span>
+                      {usedBy.length === 0 && (
+                        <span className="text-[var(--ink-muted)]">—</span>
+                      )}
+                      {usedBy.map((pkg) => (
+                        <button
+                          key={pkg.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedId(pkg.id);
+                            const next = new URLSearchParams(params);
+                            next.set("tab", "packages");
+                            next.set("package", pkg.slug);
+                            setParams(next);
+                          }}
+                          className="rounded-full border border-[var(--line)] px-2.5 py-0.5 text-[var(--accent)] hover:bg-[var(--bg-muted)]"
+                        >
+                          {pkg.name}
+                        </button>
+                      ))}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

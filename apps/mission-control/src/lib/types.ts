@@ -641,6 +641,8 @@ export type ConformanceCheck = {
   status: "pass" | "warn" | "fail";
   detail: string;
   principle_slug: string | null;
+  principle_name?: string | null;
+  guidance?: string | null;
   severity: string;
 };
 

@@ -107,6 +107,8 @@ class ConformanceCheck(BaseModel):
     status: Literal["pass", "warn", "fail"]
     detail: str
     principle_slug: str | None = None
+    principle_name: str | None = None
+    guidance: str | None = None
     severity: str = "should"
 
 
