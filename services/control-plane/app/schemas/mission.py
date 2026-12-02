@@ -21,3 +21,4 @@ class MissionOverview(BaseModel):
     agents_without_owners: int = 0
     sessions_30d: int = 0
     exceptions_30d: int = 0
+    architecture_conformance: dict[str, Any] = Field(default_factory=dict)

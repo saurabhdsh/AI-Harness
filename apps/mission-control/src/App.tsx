@@ -3,6 +3,7 @@ import { MissionShell } from "./layouts/MissionShell";
 import { AdminPage } from "./pages/AdminPage";
 import { AgentProfilePage } from "./pages/AgentProfilePage";
 import { AgentUniversePage } from "./pages/AgentUniversePage";
+import { ArchitectureStudioPage } from "./pages/ArchitectureStudioPage";
 import { ConnectedPlatformsPage } from "./pages/ConnectedPlatformsPage";
 import { EvaluationLabPage } from "./pages/EvaluationLabPage";
 import { FinOpsPage } from "./pages/FinOpsPage";
@@ -38,6 +39,7 @@ export function App() {
       <Route element={<RequireAuth />}>
         <Route element={<MissionShell />}>
           <Route index element={<MissionControlPage />} />
+          <Route path="architecture" element={<ArchitectureStudioPage />} />
           <Route path="agents" element={<AgentUniversePage />} />
           <Route path="agents/:id" element={<AgentProfilePage />} />
           <Route path="platforms" element={<ConnectedPlatformsPage />} />

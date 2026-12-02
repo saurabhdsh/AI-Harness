@@ -45,6 +45,12 @@ class Agent(Base, UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin):
         nullable=True,
         index=True,
     )
+    architecture_package_id: Mapped[object | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("architecture_packages.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     invoke_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     metadata_: Mapped[dict] = mapped_column("metadata", JSON, nullable=False, default=dict)
@@ -52,6 +58,11 @@ class Agent(Base, UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin):
     tenant = relationship("Tenant", back_populates="agents")
     connection = relationship("PlatformConnection", back_populates="agents")
     blueprint = relationship("AgentBlueprint", back_populates="agents")
+    architecture_package = relationship(
+        "ArchitecturePackage",
+        back_populates="agents",
+        foreign_keys=[architecture_package_id],
+    )
     versions = relationship(
         "AgentVersion",
         back_populates="agent",

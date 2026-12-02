@@ -186,6 +186,22 @@ async def mission_overview(db: AsyncSession, *, tenant_id: UUID) -> MissionOverv
         ],
     }
 
+    architecture_conformance: dict = {}
+    try:
+        from app.services import architecture as architecture_service
+
+        estate = await architecture_service.estate_conformance(db, tenant_id=tenant_id)
+        architecture_conformance = {
+            "scored_agents": estate.scored_agents,
+            "passing": estate.passing,
+            "warning": estate.warning,
+            "failing": estate.failing,
+            "unscored": estate.unscored,
+            "average_score": estate.average_score,
+        }
+    except Exception:  # noqa: BLE001
+        architecture_conformance = {}
+
     return MissionOverview(
         total_agents=total_agents,
         by_lifecycle=by_lifecycle,
@@ -201,4 +217,5 @@ async def mission_overview(db: AsyncSession, *, tenant_id: UUID) -> MissionOverv
         agents_without_owners=int(no_owner or 0),
         sessions_30d=int(sessions_30d or 0),
         exceptions_30d=int(exceptions_30d or 0),
+        architecture_conformance=architecture_conformance,
     )

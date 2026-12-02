@@ -29,13 +29,21 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> Toke
     settings = get_settings()
     # Autofill / paste often adds trailing spaces — strip before lookup
     email = _normalize_login(email)
-    password = password or ""
+    password = (password or "").strip()
+
+    # Local demo: ensure Saurabh/admin exist and Saurabh password stays admin123
+    if settings.auth_demo:
+        await ensure_demo_admin(db)
+
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
 
-    if user is None and settings.auth_demo and email == settings.demo_admin_email:
+    if user is None and settings.auth_demo and email in {
+        settings.demo_admin_email,
+        "saurabh@harness.local",
+    }:
         raise PermissionError(
-            "Demo admin user not seeded. Run seed script or enable auto-seed on startup."
+            "Demo user not seeded. Restart control-plane with AUTH_DEMO=true."
         )
 
     if user is None or not verify_password(password, user.hashed_password):
@@ -135,9 +143,11 @@ async def ensure_demo_admin(db: AsyncSession) -> User | None:
         sync_password=False,
     )
 
+    from app.services.architecture import ensure_architecture_catalog
     from app.skills.service import ensure_builtin_skills
     from app.workflows.service import ensure_builtin_workflows
 
     await ensure_builtin_skills(db, tenant.id)
     await ensure_builtin_workflows(db, tenant.id)
+    await ensure_architecture_catalog(db, tenant.id)
     return saurabh

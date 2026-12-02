@@ -54,6 +54,7 @@ def _ensure_sqlite_columns(sync_conn) -> None:
         ("platform_connections", "last_sync_error", "TEXT"),
         ("platform_connections", "synced_agent_count", "INTEGER NOT NULL DEFAULT 0"),
         ("agents", "blueprint_id", "CHAR(32)"),
+        ("agents", "architecture_package_id", "CHAR(32)"),
         ("platform_connections", "collect_observability", "BOOLEAN NOT NULL DEFAULT 1"),
     ]
     for table, col, decl in alters:
@@ -75,6 +76,15 @@ def _ensure_sqlite_columns(sync_conn) -> None:
     try:
         sync_conn.execute(
             text("CREATE INDEX IF NOT EXISTS ix_agents_blueprint_id ON agents (blueprint_id)")
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        sync_conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_agents_architecture_package_id "
+                "ON agents (architecture_package_id)"
+            )
         )
     except Exception:  # noqa: BLE001
         pass

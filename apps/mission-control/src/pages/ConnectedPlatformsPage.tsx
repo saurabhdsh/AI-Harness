@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Button,
   EmptyState,
@@ -12,7 +12,7 @@ import {
   StatusBadge,
 } from "../components/ui";
 import { api } from "../lib/api";
-import type { Connector, ConnectorSyncResult } from "../lib/types";
+import type { ArchitecturePackage, Connector, ConnectorSyncResult } from "../lib/types";
 
 const PLATFORMS: Array<{
   id: string;
@@ -22,11 +22,18 @@ const PLATFORMS: Array<{
   hint: string;
 }> = [
   {
+    id: "aws_bedrock_agentcore",
+    label: "AWS Bedrock AgentCore",
+    basePlaceholder: "https://bedrock-agentcore.ap-southeast-2.amazonaws.com",
+    secretPlaceholder: "vault:tenant/aws or leave empty for ambient AWS_* env",
+    hint: "AgentCore Harnesses (current AWS path). Use your region host or bare region (e.g. ap-southeast-2). Validate → Sync lists harnesses like Keel_Test_Agent.",
+  },
+  {
     id: "aws_bedrock",
-    label: "AWS Bedrock Agents",
+    label: "AWS Bedrock Agents (Classic)",
     basePlaceholder: "https://bedrock.us-east-1.amazonaws.com",
     secretPlaceholder: "vault:tenant/aws or leave empty for ambient AWS_* env",
-    hint: "Enter region endpoint + AWS credentials (secret ref or control-plane AWS env). Then Validate → Sync agents.",
+    hint: "Legacy Bedrock Agents Classic only — closed to most new accounts. Prefer AgentCore above.",
   },
   {
     id: "copilot_studio",
@@ -81,18 +88,45 @@ const PLATFORMS: Array<{
 
 export function ConnectedPlatformsPage() {
   const qc = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const fromPackage = searchParams.get("from_package") || "";
   const [name, setName] = useState("");
-  const [connectorType, setConnectorType] = useState("aws_bedrock");
-  const [baseUrl, setBaseUrl] = useState("https://bedrock.us-east-1.amazonaws.com");
+  const [connectorType, setConnectorType] = useState("aws_bedrock_agentcore");
+  const [baseUrl, setBaseUrl] = useState(
+    "https://bedrock-agentcore.ap-southeast-2.amazonaws.com",
+  );
   const [secretRef, setSecretRef] = useState("");
   const [syncMsg, setSyncMsg] = useState("");
   const [createError, setCreateError] = useState("");
   const [collectObservability, setCollectObservability] = useState(true);
+  const [packageHint, setPackageHint] = useState("");
 
   const selected = useMemo(
     () => PLATFORMS.find((p) => p.id === connectorType) ?? PLATFORMS[0],
     [connectorType],
   );
+
+  const packages = useQuery({
+    queryKey: ["architecture-packages"],
+    queryFn: () => api<ArchitecturePackage[]>("/api/v1/architecture/packages"),
+  });
+
+  useEffect(() => {
+    if (!fromPackage || !packages.data) return;
+    const pkg = packages.data.find((p) => p.slug === fromPackage);
+    if (!pkg) return;
+    const ct = pkg.connect_plan.connector_type;
+    if (ct && PLATFORMS.some((p) => p.id === ct)) {
+      setConnectorType(ct);
+      const meta = PLATFORMS.find((p) => p.id === ct);
+      if (pkg.connect_plan.base_url_hint) setBaseUrl(String(pkg.connect_plan.base_url_hint));
+      else if (meta?.basePlaceholder.startsWith("http")) setBaseUrl(meta.basePlaceholder);
+    }
+    if (!name) setName(pkg.name);
+    setPackageHint(
+      `Starting from architecture package “${pkg.name}” (${pkg.slug}). Connect → Validate → Sync, then attach the package on Agent Profile.`,
+    );
+  }, [fromPackage, packages.data, name]);
 
   const connectors = useQuery({
     queryKey: ["connectors"],
@@ -186,6 +220,23 @@ export function ConnectedPlatformsPage() {
         title="Connected Platforms"
         subtitle="Connect a platform → Validate → Sync agents into the KEEL registry."
       />
+
+      {packageHint && (
+        <p className="mb-4 rounded-xl border border-[var(--line)] bg-[var(--bg-muted)] px-4 py-3 text-[13px] text-[var(--ink)]">
+          {packageHint}{" "}
+          <Link to="/architecture?tab=packages" className="text-[var(--accent)] hover:underline">
+            View package →
+          </Link>
+        </p>
+      )}
+
+      <p className="mb-4 text-[13px] text-[var(--ink-muted)]">
+        Prefer a guided path? Start from an{" "}
+        <Link to="/architecture?tab=packages" className="text-[var(--accent)] hover:underline">
+          Applied Architecture package
+        </Link>
+        .
+      </p>
 
       <ol className="mb-6 list-decimal space-y-1 pl-5 text-[13px] text-[var(--ink-muted)]">
         <li>Choose the external platform (e.g. Amazon Bedrock).</li>

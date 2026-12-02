@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.connectors.aws_bedrock import AWSBedrockConnector
+from app.connectors.aws_bedrock_agentcore import AWSBedrockAgentCoreConnector
 from app.connectors.azure_foundry import AzureFoundryConnector
 from app.connectors.copilot_studio import CopilotStudioConnector
 from app.connectors.crewai import CrewAIConnector
@@ -21,6 +22,10 @@ _REGISTRY: dict[str, type] = {
     "crewai": CrewAIConnector,
     "aws_bedrock": AWSBedrockConnector,
     "bedrock": AWSBedrockConnector,
+    "aws_bedrock_agentcore": AWSBedrockAgentCoreConnector,
+    "bedrock_agentcore": AWSBedrockAgentCoreConnector,
+    "agentcore": AWSBedrockAgentCoreConnector,
+    "bedrock_harness": AWSBedrockAgentCoreConnector,
     "azure_foundry": AzureFoundryConnector,
     "azure": AzureFoundryConnector,
     "microsoft_foundry": AzureFoundryConnector,
@@ -44,7 +49,8 @@ def list_connector_types() -> list[dict[str, str]]:
         "langgraph": "LangGraph / LangChain graph agents over HTTP",
         "crewai": "CrewAI crews exposed via REST",
         "generic_rest": "Generic REST / OpenAPI agent services",
-        "aws_bedrock": "AWS Bedrock Agents (requires AWS credentials)",
+        "aws_bedrock": "AWS Bedrock Agents Classic (legacy; requires prior Agents usage)",
+        "aws_bedrock_agentcore": "AWS Bedrock AgentCore Harness (current AWS agent path)",
         "azure_foundry": "Azure AI Foundry / Agents (requires Azure credentials)",
         "copilot_studio": "Microsoft Copilot Studio (Dataverse / Power Platform environment)",
         "servicenow": "ServiceNow AI Agents / Agent Studio (instance credentials)",
@@ -60,6 +66,9 @@ def list_connector_types() -> list[dict[str, str]]:
             "rest",
             "generic",
             "bedrock",
+            "bedrock_agentcore",
+            "agentcore",
+            "bedrock_harness",
             "azure",
             "microsoft_foundry",
             "copilotstudio",

@@ -41,6 +41,14 @@ export type MissionOverview = {
   agents_without_owners?: number;
   sessions_30d?: number;
   exceptions_30d?: number;
+  architecture_conformance?: {
+    scored_agents: number;
+    passing: number;
+    warning: number;
+    failing: number;
+    unscored: number;
+    average_score: number;
+  };
 };
 
 export type AgentActivitySummary = {
@@ -84,6 +92,7 @@ export type Agent = {
   evaluation_status: string;
   connection_id: string | null;
   blueprint_id?: string | null;
+  architecture_package_id?: string | null;
   invoke_url: string | null;
   description: string | null;
   metadata: Record<string, unknown>;
@@ -570,4 +579,92 @@ export type WorkflowRun = {
   definition_name?: string | null;
   definition_slug?: string | null;
   definition_domain?: string | null;
+};
+
+export type ArchitecturePrinciple = {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  statement: string;
+  guidance: string | null;
+  severity: string;
+  stage: string;
+  sort_order: number;
+  is_builtin: boolean;
+};
+
+export type ArchitecturePattern = {
+  id: string;
+  slug: string;
+  name: string;
+  summary: string;
+  detail: string | null;
+  stage_focus: string;
+  recommended_connectors: string[];
+  principle_slugs: string[];
+  sort_order: number;
+  is_builtin: boolean;
+};
+
+export type ArchitecturePackage = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  version: string;
+  domain: string | null;
+  blueprint_id: string | null;
+  principle_slugs: string[];
+  pattern_slugs: string[];
+  build_guide: {
+    checklist?: string[];
+    [key: string]: unknown;
+  };
+  connect_plan: {
+    connector_type?: string;
+    base_url_hint?: string;
+    steps?: string[];
+    secret_ref_hint?: string;
+    [key: string]: unknown;
+  };
+  run_profile: Record<string, unknown>;
+  required_skills: string[];
+  required_metadata_keys: string[];
+  is_builtin: boolean;
+  is_active: boolean;
+};
+
+export type ConformanceCheck = {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+  principle_slug: string | null;
+  severity: string;
+};
+
+export type AgentConformanceReport = {
+  agent_id: string;
+  agent_name: string;
+  package_id: string | null;
+  package_slug: string | null;
+  score: number;
+  passed: number;
+  warned: number;
+  failed: number;
+  status: "pass" | "warn" | "fail" | "unscored";
+  checks: ConformanceCheck[];
+};
+
+export type EstateConformanceSummary = {
+  total_agents: number;
+  scored_agents: number;
+  passing: number;
+  warning: number;
+  failing: number;
+  unscored: number;
+  average_score: number;
+  by_package: Record<string, number>;
+  agents: AgentConformanceReport[];
 };

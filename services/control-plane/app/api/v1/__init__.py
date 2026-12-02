@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     agents,
     approvals,
+    architecture,
     audit,
     auth,
     blueprints,
@@ -28,6 +29,7 @@ api_router.include_router(health.router, tags=["health"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(agents.router, prefix="/agents", tags=["agents"])
 api_router.include_router(blueprints.router, prefix="/blueprints", tags=["blueprints"])
+api_router.include_router(architecture.router, prefix="/architecture", tags=["architecture"])
 api_router.include_router(connectors.router, prefix="/connectors", tags=["connectors"])
 api_router.include_router(onboarding.router, prefix="/onboarding", tags=["onboarding"])
 api_router.include_router(evaluations.router, prefix="/evaluations", tags=["evaluations"])

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Compass,
   FlaskConical,
   GitBranch,
   Hammer,
@@ -34,6 +35,7 @@ const links: Array<{
   end?: boolean;
 }> = [
   { to: "/", label: "Mission Control", icon: LayoutDashboard, end: true },
+  { to: "/architecture", label: "Applied Architecture", icon: Compass },
   { to: "/agents", label: "Agent Registry", icon: Boxes },
   { to: "/platforms", label: "Connected Platforms", icon: Network },
   { to: "/onboarding", label: "Onboarding Studio", icon: ClipboardCheck },

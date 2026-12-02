@@ -539,6 +539,13 @@ export function OnboardingStudioPage() {
         title="Onboarding Studio"
         subtitle="CI post-deploy register or catalog sync (external_id + invoke_url). Cloud platforms live under Connected Platforms. Lab: local path or zip only."
       />
+      <p className="mb-6 text-[13px] text-[var(--ink-muted)]">
+        For design → build → connect → run consistency, use{" "}
+        <Link to="/architecture" className="text-[var(--accent)] hover:underline">
+          Applied Architecture
+        </Link>
+        .
+      </p>
 
       <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="space-y-6">

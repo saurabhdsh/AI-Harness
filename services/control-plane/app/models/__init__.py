@@ -3,6 +3,11 @@
 from app.models.activity import AgentActivityDaily
 from app.models.agent import Agent, AgentVersion
 from app.models.approval import ApprovalRequest
+from app.models.architecture import (
+    ArchitecturePackage,
+    ArchitecturePattern,
+    ArchitecturePrinciple,
+)
 from app.models.audit import AuditEvent
 from app.models.blueprint import AgentBlueprint
 from app.models.connection import PlatformConnection
@@ -23,6 +28,9 @@ __all__ = [
     "AgentVersion",
     "AgentActivityDaily",
     "AgentBlueprint",
+    "ArchitecturePrinciple",
+    "ArchitecturePattern",
+    "ArchitecturePackage",
     "PlatformConnection",
     "EvaluationRun",
     "EvaluationResult",

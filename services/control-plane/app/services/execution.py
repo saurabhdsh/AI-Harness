@@ -104,6 +104,10 @@ async def invoke_agent(
 
     try:
         connector = _connector_for_agent(agent, connection)
+        # AgentCore: pass stored harness ARN when present so InvokeHarness skips an extra lookup
+        meta = dict(agent.metadata_ or {})
+        if meta.get("arn") and "harness_arn" not in cfg:
+            cfg["harness_arn"] = meta["arn"]
         response = await connector.invoke_agent(
             InvokeRequest(
                 input=enriched_input,

@@ -15,7 +15,9 @@ import { api } from "../lib/api";
 import type {
   Agent,
   AgentActivitySummary,
+  AgentConformanceReport,
   AgentInvokeResponse,
+  ArchitecturePackage,
   AgentSkillAttachment,
   Execution,
   LifecycleActionResult,
@@ -60,6 +62,37 @@ export function AgentProfilePage() {
     queryKey: ["agent-activity", id],
     queryFn: () => api<AgentActivitySummary>(`/api/v1/agents/${id}/activity?window_days=30`),
     enabled: Boolean(id),
+  });
+
+  const archPackages = useQuery({
+    queryKey: ["architecture-packages"],
+    queryFn: () => api<ArchitecturePackage[]>("/api/v1/architecture/packages"),
+  });
+
+  const conformance = useQuery({
+    queryKey: ["agent-conformance", id],
+    queryFn: () =>
+      api<AgentConformanceReport>(`/api/v1/architecture/conformance/agents/${id}`),
+    enabled: Boolean(id),
+  });
+
+  const [attachPackageId, setAttachPackageId] = useState("");
+
+  const attachPackage = useMutation({
+    mutationFn: (packageId: string) =>
+      api<Agent>(`/api/v1/architecture/agents/${id}/attach`, {
+        method: "POST",
+        body: JSON.stringify(
+          packageId ? { package_id: packageId } : { package_id: null, package_slug: null },
+        ),
+      }),
+    onSuccess: () => {
+      setAttachPackageId("");
+      void qc.invalidateQueries({ queryKey: ["agent", id] });
+      void qc.invalidateQueries({ queryKey: ["agent-conformance", id] });
+      void qc.invalidateQueries({ queryKey: ["architecture-conformance"] });
+      void qc.invalidateQueries({ queryKey: ["mission-overview"] });
+    },
   });
 
   const trace = useQuery({
@@ -170,7 +203,8 @@ export function AgentProfilePage() {
   const a = agent.data;
   const caps = capabilities.data ?? {};
   const platformHint = `${a.platform} ${a.framework}`.toLowerCase();
-  const isBedrock = platformHint.includes("bedrock");
+  const isBedrock =
+    platformHint.includes("bedrock") || platformHint.includes("agentcore");
   const isCopilot = platformHint.includes("copilot");
   const writeCapableDefault = isBedrock || isCopilot;
   const canSuspend = Boolean(caps.suspension) || writeCapableDefault;
@@ -446,6 +480,72 @@ export function AgentProfilePage() {
             onClick={() => attachSkill.mutate()}
           >
             {attachSkill.isPending ? "Attaching…" : "Attach"}
+          </Button>
+        </div>
+      </section>
+
+      <section className="mt-6 rounded-2xl border border-[var(--line)] bg-white p-5 shadow-[var(--shadow-sm)]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[15px] font-semibold">Architecture & conformance</h2>
+          <Link to="/architecture" className="text-[12px] text-[var(--accent)] hover:underline">
+            Applied Architecture →
+          </Link>
+        </div>
+        <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
+          Attach an architecture package, then score design → build → connect → run checks.
+        </p>
+        {conformance.isLoading && <Skeleton className="mt-3 h-20" />}
+        {conformance.data && (
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <StatusBadge status={conformance.data.status} />
+            <span className="text-[13px]">
+              Score {conformance.data.score}
+              {conformance.data.package_slug
+                ? ` · ${conformance.data.package_slug}`
+                : " · no package"}
+            </span>
+          </div>
+        )}
+        {conformance.data && conformance.data.checks.length > 0 && (
+          <ul className="mt-3 space-y-1.5 text-[12px]">
+            {conformance.data.checks.map((c) => (
+              <li
+                key={c.id}
+                className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--line-soft)] py-1.5 last:border-0"
+              >
+                <span>
+                  <span className="font-medium">{c.label}</span>
+                  <span className="ml-2 text-[var(--ink-muted)]">{c.detail}</span>
+                </span>
+                <StatusBadge status={c.status} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-4 flex flex-wrap items-end gap-2">
+          <div className="min-w-[220px] flex-1">
+            <Field label="Attach architecture package">
+              <select
+                className={`${inputClass} mt-1`}
+                value={attachPackageId || a.architecture_package_id || ""}
+                onChange={(e) => setAttachPackageId(e.target.value)}
+              >
+                <option value="">Select package…</option>
+                {(archPackages.data ?? []).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.slug})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <Button
+            disabled={attachPackage.isPending || !(attachPackageId || a.architecture_package_id)}
+            onClick={() =>
+              attachPackage.mutate(attachPackageId || a.architecture_package_id || "")
+            }
+          >
+            {attachPackage.isPending ? "Saving…" : "Attach"}
           </Button>
         </div>
       </section>

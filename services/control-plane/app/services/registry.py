@@ -60,6 +60,8 @@ async def upsert_agent_by_external_id(
                 existing.connection_id = data.connection_id
             if data.blueprint_id is not None:
                 existing.blueprint_id = data.blueprint_id
+            if getattr(data, "architecture_package_id", None) is not None:
+                existing.architecture_package_id = data.architecture_package_id
             if data.invoke_url:
                 existing.invoke_url = data.invoke_url
             if data.description is not None:
@@ -122,6 +124,7 @@ async def create_agent(
         risk_class=data.risk_class,
         connection_id=data.connection_id,
         blueprint_id=data.blueprint_id,
+        architecture_package_id=data.architecture_package_id,
         invoke_url=data.invoke_url,
         description=data.description,
         metadata_=data.metadata,

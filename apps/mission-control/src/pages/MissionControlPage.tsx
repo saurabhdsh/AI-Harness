@@ -83,6 +83,20 @@ export function MissionControlPage() {
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <MetricCard
+              label="Architecture score"
+              value={overview.data.architecture_conformance?.average_score ?? 0}
+              hint={`${overview.data.architecture_conformance?.passing ?? 0} pass · ${overview.data.architecture_conformance?.warning ?? 0} warn · ${overview.data.architecture_conformance?.failing ?? 0} fail`}
+            />
+            <MetricCard
+              label="Arch unscored"
+              value={overview.data.architecture_conformance?.unscored ?? 0}
+              hint={
+                <Link to="/architecture?tab=conformance" className="text-[var(--accent)] hover:underline">
+                  Open Applied Architecture →
+                </Link>
+              }
+            />
+            <MetricCard
               label="Recent executions"
               value={overview.data.recent_executions}
               hint="Last 24h"

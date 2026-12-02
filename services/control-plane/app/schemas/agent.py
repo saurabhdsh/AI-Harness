@@ -22,6 +22,7 @@ class AgentCreate(BaseModel):
     risk_class: str = "medium"
     connection_id: UUID | None = None
     blueprint_id: UUID | None = None
+    architecture_package_id: UUID | None = None
     invoke_url: str | None = None
     description: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -42,6 +43,7 @@ class AgentUpdate(BaseModel):
     evaluation_status: str | None = None
     connection_id: UUID | None = None
     blueprint_id: UUID | None = None
+    architecture_package_id: UUID | None = None
     invoke_url: str | None = None
     description: str | None = None
     metadata: dict[str, Any] | None = None
@@ -64,6 +66,7 @@ class AgentOut(ORMModel):
     evaluation_status: str
     connection_id: UUID | None
     blueprint_id: UUID | None = None
+    architecture_package_id: UUID | None = None
     invoke_url: str | None
     description: str | None
     metadata: dict[str, Any] = Field(validation_alias="metadata_")
