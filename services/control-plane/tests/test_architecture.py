@@ -86,10 +86,15 @@ async def test_attach_and_conformance(client: AsyncClient):
     assert agent.status_code == 201, agent.text
     agent_id = agent.json()["id"]
 
-    # Before attach — unscored / warn
+    # Before attach — invariants still score every agent
     before = await client.get(f"/api/v1/architecture/conformance/agents/{agent_id}")
     assert before.status_code == 200
-    assert before.json()["status"] in {"unscored", "warn"}
+    before_body = before.json()
+    assert before_body["status"] in {"pass", "warn", "fail"}
+    assert before_body["invariant_score"] > 0
+    inv_ids = {c["id"] for c in before_body["checks"] if c.get("layer") == "invariant"}
+    assert "inv-owner" in inv_ids
+    assert "inv-identity" in inv_ids
 
     attached = await client.post(
         f"/api/v1/architecture/agents/{agent_id}/attach",
@@ -105,13 +110,19 @@ async def test_attach_and_conformance(client: AsyncClient):
     assert report["score"] > 0
     assert report["status"] in {"pass", "warn", "fail"}
     check_ids = {c["id"] for c in report["checks"]}
-    assert "owner" in check_ids
+    assert "inv-owner" in check_ids
     assert "invoke_url" in check_ids
+
+    catalog = await client.get("/api/v1/architecture/invariants")
+    assert catalog.status_code == 200
+    assert catalog.json()["name"] == "Invariant Governance Model"
+    assert len(catalog.json()["controls"]) >= 6
 
     estate = await client.get("/api/v1/architecture/conformance")
     assert estate.status_code == 200
     assert estate.json()["total_agents"] >= 1
     assert estate.json()["scored_agents"] >= 1
+    assert "invariant_average_score" in estate.json()
 
     overview = await client.get("/api/v1/architecture/overview")
     assert overview.status_code == 200

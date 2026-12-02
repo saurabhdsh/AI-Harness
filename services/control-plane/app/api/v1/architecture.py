@@ -10,6 +10,7 @@ from app.schemas.architecture import (
     ArchitectureOverview,
     AttachPackageRequest,
     EstateConformanceSummary,
+    InvariantCatalog,
     PackageCreate,
     PackageOut,
     PackageUpdate,
@@ -26,6 +27,17 @@ router = APIRouter()
 @router.get("/overview", response_model=ArchitectureOverview)
 async def overview(db: DbSession, user: AuthUser) -> ArchitectureOverview:
     return await architecture_service.architecture_overview(db, tenant_id=user.tenant_id)
+
+
+@router.get(
+    "/invariants",
+    response_model=InvariantCatalog,
+    summary="Invariant Governance Model — common controls for every agent",
+)
+async def list_invariants(user: AuthUser) -> InvariantCatalog:
+    """Tool-agnostic control floor. Package/run-profile checks are additive."""
+    _ = user
+    return architecture_service.invariant_catalog()
 
 
 @router.post("/seed", response_model=SeedResult)

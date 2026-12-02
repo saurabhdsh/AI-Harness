@@ -487,23 +487,31 @@ export function AgentProfilePage() {
       <section className="mt-6 rounded-2xl border border-[var(--line)] bg-white p-5 shadow-[var(--shadow-sm)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[15px] font-semibold">Architecture & conformance</h2>
-          <Link to="/architecture" className="text-[12px] text-[var(--accent)] hover:underline">
-            Applied Architecture →
-          </Link>
+          <div className="flex flex-wrap gap-3 text-[12px]">
+            <Link to="/governance" className="text-[var(--accent)] hover:underline">
+              Invariant Governance →
+            </Link>
+            <Link to="/architecture" className="text-[var(--accent)] hover:underline">
+              Applied Architecture →
+            </Link>
+          </div>
         </div>
         <p className="mt-1 text-[12px] text-[var(--ink-muted)]">
-          Principles are applied by attaching a package (a curated set of best practices). Conformance
-          then checks this agent against those principles and tells you what to fix.
+          Every agent is scored against the Invariant Governance Model (common floor). Attaching a
+          package adds pattern-specific controls on top.
         </p>
         {conformance.isLoading && <Skeleton className="mt-3 h-20" />}
         {conformance.data && (
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <StatusBadge status={conformance.data.status} />
             <span className="text-[13px]">
-              Score {conformance.data.score}
+              Overall {conformance.data.score}
+              {conformance.data.invariant_score != null
+                ? ` · invariants ${conformance.data.invariant_score}`
+                : ""}
               {conformance.data.package_slug
-                ? ` · ${conformance.data.package_slug}`
-                : " · no package — attach one below to apply principles"}
+                ? ` · package ${conformance.data.package_slug}`
+                : " · no package yet"}
             </span>
           </div>
         )}
@@ -517,9 +525,12 @@ export function AgentProfilePage() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <span>
                     <span className="font-medium">{c.label}</span>
+                    <span className="ml-2 text-[11px] uppercase tracking-wide text-[var(--ink-muted)]">
+                      {c.layer ?? "package"}
+                    </span>
                     {c.principle_name && (
                       <span className="ml-2 text-[11px] text-[var(--ink-muted)]">
-                        principle: {c.principle_name}
+                        · {c.principle_name}
                       </span>
                     )}
                     <span className="mt-0.5 block text-[var(--ink-muted)]">{c.detail}</span>

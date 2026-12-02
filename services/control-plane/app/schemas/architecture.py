@@ -110,6 +110,27 @@ class ConformanceCheck(BaseModel):
     principle_name: str | None = None
     guidance: str | None = None
     severity: str = "should"
+    layer: Literal["invariant", "package"] = "package"
+
+
+class InvariantControlDef(BaseModel):
+    """Catalog entry for the tool-agnostic Invariant Governance Model."""
+
+    id: str
+    label: str
+    severity: Literal["must", "should", "may"]
+    principle_slug: str
+    statement: str
+    applies_to: str = "Every registered agent, regardless of build tool or platform"
+
+
+class InvariantCatalog(BaseModel):
+    name: str = "Invariant Governance Model"
+    summary: str = (
+        "One common set of controls every agent must meet, "
+        "whichever tool or method it was built with."
+    )
+    controls: list[InvariantControlDef] = Field(default_factory=list)
 
 
 class AgentConformanceReport(BaseModel):
@@ -123,6 +144,13 @@ class AgentConformanceReport(BaseModel):
     failed: int = 0
     status: Literal["pass", "warn", "fail", "unscored"] = "unscored"
     checks: list[ConformanceCheck] = Field(default_factory=list)
+    invariant_score: float = 0.0
+    invariant_status: Literal["pass", "warn", "fail"] = "pass"
+    invariant_passed: int = 0
+    invariant_warned: int = 0
+    invariant_failed: int = 0
+    package_score: float | None = None
+    package_status: Literal["pass", "warn", "fail", "unscored"] | None = None
 
 
 class EstateConformanceSummary(BaseModel):
@@ -135,6 +163,10 @@ class EstateConformanceSummary(BaseModel):
     average_score: float = 0.0
     by_package: dict[str, int] = Field(default_factory=dict)
     agents: list[AgentConformanceReport] = Field(default_factory=list)
+    invariant_passing: int = 0
+    invariant_warning: int = 0
+    invariant_failing: int = 0
+    invariant_average_score: float = 0.0
 
 
 class ArchitectureOverview(BaseModel):

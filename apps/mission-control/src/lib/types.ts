@@ -644,6 +644,22 @@ export type ConformanceCheck = {
   principle_name?: string | null;
   guidance?: string | null;
   severity: string;
+  layer?: "invariant" | "package";
+};
+
+export type InvariantControlDef = {
+  id: string;
+  label: string;
+  severity: "must" | "should" | "may";
+  principle_slug: string;
+  statement: string;
+  applies_to: string;
+};
+
+export type InvariantCatalog = {
+  name: string;
+  summary: string;
+  controls: InvariantControlDef[];
 };
 
 export type AgentConformanceReport = {
@@ -657,6 +673,13 @@ export type AgentConformanceReport = {
   failed: number;
   status: "pass" | "warn" | "fail" | "unscored";
   checks: ConformanceCheck[];
+  invariant_score?: number;
+  invariant_status?: "pass" | "warn" | "fail";
+  invariant_passed?: number;
+  invariant_warned?: number;
+  invariant_failed?: number;
+  package_score?: number | null;
+  package_status?: "pass" | "warn" | "fail" | "unscored" | null;
 };
 
 export type EstateConformanceSummary = {
@@ -669,4 +692,8 @@ export type EstateConformanceSummary = {
   average_score: number;
   by_package: Record<string, number>;
   agents: AgentConformanceReport[];
+  invariant_passing?: number;
+  invariant_warning?: number;
+  invariant_failing?: number;
+  invariant_average_score?: number;
 };
