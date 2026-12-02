@@ -104,7 +104,7 @@ async def seed() -> None:
         result = await db.execute(
             select(Agent).where(
                 Agent.tenant_id == tenant.id,
-                Agent.external_id == "ad-code-engineering",
+                Agent.external_id == "ad-openai-code-engineer",
             )
         )
         agent = result.scalar_one_or_none()
@@ -115,7 +115,7 @@ async def seed() -> None:
                 name="AD Code Engineering Agent",
                 platform="langgraph",
                 framework="langgraph",
-                external_id="ad-code-engineering",
+                external_id="ad-openai-code-engineer",
                 owner="demo",
                 team="ad-engineering",
                 domain="ad",

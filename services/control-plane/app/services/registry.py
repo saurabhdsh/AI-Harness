@@ -20,13 +20,21 @@ async def find_agent_by_external_id(
     tenant_id: UUID,
     external_id: str,
 ) -> Agent | None:
+    """Return the newest agent for tenant + external_id.
+
+    Local SQLite DBs may lack the unique index and accumulate duplicates from
+    repeated register/sync; never raise MultipleResultsFound on Sync.
+    """
     if not external_id:
         return None
     result = await db.execute(
-        select(Agent).where(
+        select(Agent)
+        .where(
             Agent.tenant_id == tenant_id,
             Agent.external_id == external_id,
         )
+        .order_by(Agent.updated_at.desc(), Agent.created_at.desc())
+        .limit(1)
     )
     return result.scalar_one_or_none()
 

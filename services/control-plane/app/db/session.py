@@ -63,12 +63,65 @@ def _ensure_sqlite_columns(sync_conn) -> None:
             continue
         sync_conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {decl}"))
 
-    # Best-effort unique identity key (skip if duplicates already exist)
+    # Collapse duplicate (tenant_id, external_id) rows so Sync upsert can work,
+    # then enforce the unique identity key. Keep the newest row; CASCADE FKs
+    # remove dependent executions/skills/etc. for deleted agents when enabled.
+    try:
+        sync_conn.execute(text("PRAGMA foreign_keys=ON"))
+        sync_conn.execute(
+            text(
+                """
+                DELETE FROM agents
+                WHERE external_id IS NOT NULL
+                  AND id NOT IN (
+                    SELECT id FROM (
+                      SELECT id,
+                             ROW_NUMBER() OVER (
+                               PARTITION BY tenant_id, external_id
+                               ORDER BY datetime(updated_at) DESC,
+                                        datetime(created_at) DESC,
+                                        id DESC
+                             ) AS rn
+                      FROM agents
+                      WHERE external_id IS NOT NULL
+                    ) ranked
+                    WHERE rn = 1
+                  )
+                """
+            )
+        )
+    except Exception:  # noqa: BLE001
+        # Older SQLite without window functions — best-effort pairwise delete
+        try:
+            sync_conn.execute(
+                text(
+                    """
+                    DELETE FROM agents
+                    WHERE id IN (
+                      SELECT a.id FROM agents a
+                      INNER JOIN agents b
+                        ON a.tenant_id = b.tenant_id
+                       AND a.external_id = b.external_id
+                       AND a.external_id IS NOT NULL
+                       AND (
+                         datetime(a.updated_at) < datetime(b.updated_at)
+                         OR (
+                           datetime(a.updated_at) = datetime(b.updated_at)
+                           AND a.id < b.id
+                         )
+                       )
+                    )
+                    """
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pass
     try:
         sync_conn.execute(
             text(
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_agents_tenant_external_id "
-                "ON agents (tenant_id, external_id)"
+                "ON agents (tenant_id, external_id) "
+                "WHERE external_id IS NOT NULL"
             )
         )
     except Exception:  # noqa: BLE001

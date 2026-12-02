@@ -523,10 +523,13 @@ async def find_package_by_slug(
     db: AsyncSession, *, tenant_id: UUID, slug: str
 ) -> ArchitecturePackage | None:
     return await db.scalar(
-        select(ArchitecturePackage).where(
+        select(ArchitecturePackage)
+        .where(
             ArchitecturePackage.tenant_id == tenant_id,
             ArchitecturePackage.slug == slug,
         )
+        .order_by(ArchitecturePackage.updated_at.desc())
+        .limit(1)
     )
 
 
