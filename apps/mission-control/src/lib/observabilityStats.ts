@@ -1,7 +1,7 @@
 import type { Execution } from "./types";
 
 export type LatencyBucket = { label: string; count: number };
-export type TimelinePoint = { t: string; latency: number; ok: number; fail: number };
+export type TimelinePoint = { t: string; latency: number | null; ok: number; fail: number };
 export type ObservabilityStats = {
   total: number;
   succeeded: number;
@@ -80,14 +80,18 @@ export function computeObservabilityStats(
       const t = new Date(e.created_at).getTime();
       return t >= start && t < end;
     });
-    const lats = inSlot
+    // Prefer succeeded samples for the latency line so passed invokes are visible;
+    // fall back to any recorded latency if the slot only has failures.
+    const succeededInSlot = inSlot.filter((e) => e.status === "succeeded");
+    const latencySource = succeededInSlot.length ? succeededInSlot : inSlot;
+    const lats = latencySource
       .map((e) => e.latency_ms)
-      .filter((v): v is number => typeof v === "number");
-    const avg = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : 0;
+      .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    const avg = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : null;
     timeline.push({
       t: new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      latency: Math.round(avg),
-      ok: inSlot.filter((e) => e.status === "succeeded").length,
+      latency: avg == null ? null : Math.round(avg),
+      ok: succeededInSlot.length,
       fail: inSlot.filter((e) => e.status === "failed").length,
     });
   }

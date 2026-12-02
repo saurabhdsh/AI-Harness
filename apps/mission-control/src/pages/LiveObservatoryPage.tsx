@@ -3,11 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import {
   Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
+  Legend,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -155,13 +156,13 @@ export function LiveObservatoryPage() {
 
           {/* Charts stack vertically on laptop, 2-col only on very wide */}
           <div className="mb-6 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-2">
-            <Panel title="Performance" subtitle="Latency over time">
+            <Panel title="Performance" subtitle="Latency over time · passed vs failed">
               <ChartFrame>
-                {stats.timeline.every((p) => p.latency === 0 && p.ok === 0 && p.fail === 0) ? (
+                {stats.timeline.every((p) => p.latency == null && p.ok === 0 && p.fail === 0) ? (
                   <EmptyChart />
                 ) : (
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <AreaChart data={stats.timeline} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <ComposedChart data={stats.timeline} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                       <defs>
                         <linearGradient id="latFill" x1="0" y1="0" x2="0" y2="1">
                           <stop offset="0%" stopColor={CHART} stopOpacity={0.35} />
@@ -170,17 +171,56 @@ export function LiveObservatoryPage() {
                       </defs>
                       <CartesianGrid stroke="#f2f2f7" vertical={false} />
                       <XAxis dataKey="t" tick={{ fontSize: 10, fill: "#86868b" }} axisLine={false} tickLine={false} />
-                      <YAxis tick={{ fontSize: 10, fill: "#86868b" }} axisLine={false} tickLine={false} width={36} />
+                      <YAxis
+                        yAxisId="latency"
+                        tick={{ fontSize: 10, fill: "#86868b" }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={36}
+                      />
+                      <YAxis
+                        yAxisId="count"
+                        orientation="right"
+                        allowDecimals={false}
+                        tick={{ fontSize: 10, fill: "#86868b" }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={28}
+                      />
                       <Tooltip contentStyle={tooltipStyle} />
+                      <Legend
+                        verticalAlign="top"
+                        height={24}
+                        wrapperStyle={{ fontSize: 11, color: "#86868b" }}
+                      />
+                      <Bar
+                        yAxisId="count"
+                        dataKey="ok"
+                        name="Passed"
+                        stackId="outcomes"
+                        fill="#34d399"
+                        maxBarSize={18}
+                      />
+                      <Bar
+                        yAxisId="count"
+                        dataKey="fail"
+                        name="Failed"
+                        stackId="outcomes"
+                        fill="#f87171"
+                        radius={[4, 4, 0, 0]}
+                        maxBarSize={18}
+                      />
                       <Area
+                        yAxisId="latency"
                         type="monotone"
                         dataKey="latency"
                         name="Avg latency (ms)"
                         stroke={CHART}
                         fill="url(#latFill)"
                         strokeWidth={2}
+                        connectNulls={false}
                       />
-                    </AreaChart>
+                    </ComposedChart>
                   </ResponsiveContainer>
                 )}
               </ChartFrame>
