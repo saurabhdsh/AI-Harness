@@ -415,6 +415,7 @@ async def _upsert_blueprint_for_package(
 
 
 async def _upsert_package(db: AsyncSession, tenant_id: UUID, data: dict) -> ArchitecturePackage:
+    """Create seeded package if missing. Never overwrite existing — users may edit practices."""
     bp = await _upsert_blueprint_for_package(db, tenant_id, data["blueprint"])
     row = await db.scalar(
         select(ArchitecturePackage).where(
@@ -422,24 +423,32 @@ async def _upsert_package(db: AsyncSession, tenant_id: UUID, data: dict) -> Arch
             ArchitecturePackage.slug == data["slug"],
         )
     )
-    if row is None:
-        row = ArchitecturePackage(tenant_id=tenant_id, slug=data["slug"])
-        db.add(row)
-    row.name = data["name"]
-    row.description = data.get("description")
-    row.version = data.get("version") or "1.0.0"
-    row.domain = data.get("domain")
-    row.blueprint_id = bp.id
-    row.principle_slugs = data.get("principle_slugs") or []
-    row.pattern_slugs = data.get("pattern_slugs") or []
-    row.build_guide = data.get("build_guide") or {}
-    row.connect_plan = data.get("connect_plan") or {}
-    row.run_profile = data.get("run_profile") or {}
-    row.required_skills = data.get("required_skills") or []
-    row.required_metadata_keys = data.get("required_metadata_keys") or []
-    row.is_builtin = True
-    row.is_active = True
-    row.metadata_ = {"source": "architecture_studio"}
+    if row is not None:
+        # Keep user edits; only ensure blueprint link if empty
+        if not row.blueprint_id:
+            row.blueprint_id = bp.id
+            await db.flush()
+        return row
+    row = ArchitecturePackage(
+        tenant_id=tenant_id,
+        slug=data["slug"],
+        name=data["name"],
+        description=data.get("description"),
+        version=data.get("version") or "1.0.0",
+        domain=data.get("domain"),
+        blueprint_id=bp.id,
+        principle_slugs=data.get("principle_slugs") or [],
+        pattern_slugs=data.get("pattern_slugs") or [],
+        build_guide=data.get("build_guide") or {},
+        connect_plan=data.get("connect_plan") or {},
+        run_profile=data.get("run_profile") or {},
+        required_skills=data.get("required_skills") or [],
+        required_metadata_keys=data.get("required_metadata_keys") or [],
+        is_builtin=True,
+        is_active=True,
+        metadata_={"source": "architecture_studio"},
+    )
+    db.add(row)
     await db.flush()
     return row
 

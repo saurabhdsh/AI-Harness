@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Button,
   EmptyState,
   ErrorState,
+  Field,
+  inputClass,
   PageHeader,
   Skeleton,
   StatusBadge,
@@ -18,17 +21,59 @@ import type {
 
 type Tab = "principles" | "patterns" | "packages" | "conformance";
 
+type PackageDraft = {
+  name: string;
+  description: string;
+  version: string;
+  domain: string;
+  principle_slugs: string[];
+  pattern_slugs: string[];
+  checklist: string;
+  connector_type: string;
+  base_url_hint: string;
+  connect_steps: string;
+  secret_ref_hint: string;
+  run_profile_json: string;
+  required_metadata_keys: string;
+  is_active: boolean;
+};
+
+function draftFromPackage(pkg: ArchitecturePackage): PackageDraft {
+  return {
+    name: pkg.name,
+    description: pkg.description ?? "",
+    version: pkg.version,
+    domain: pkg.domain ?? "",
+    principle_slugs: [...pkg.principle_slugs],
+    pattern_slugs: [...pkg.pattern_slugs],
+    checklist: (pkg.build_guide.checklist ?? []).join("\n"),
+    connector_type: String(pkg.connect_plan.connector_type ?? ""),
+    base_url_hint: String(pkg.connect_plan.base_url_hint ?? ""),
+    connect_steps: (pkg.connect_plan.steps ?? []).join("\n"),
+    secret_ref_hint: String(pkg.connect_plan.secret_ref_hint ?? ""),
+    run_profile_json: JSON.stringify(pkg.run_profile ?? {}, null, 2),
+    required_metadata_keys: (pkg.required_metadata_keys ?? []).join(", "),
+    is_active: pkg.is_active,
+  };
+}
+
 export function ArchitectureStudioPage() {
+  const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const tab = (params.get("tab") as Tab) || "packages";
   const selectedSlug = params.get("package") || "";
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<PackageDraft | null>(null);
+  const [editError, setEditError] = useState("");
+  const [editMsg, setEditMsg] = useState("");
 
   const setTab = (next: Tab) => {
     const p = new URLSearchParams(params);
     p.set("tab", next);
     if (next !== "packages") p.delete("package");
     setParams(p);
+    setEditing(false);
   };
 
   const principles = useQuery({
@@ -55,6 +100,74 @@ export function ArchitectureStudioPage() {
     return list[0] ?? null;
   }, [packages.data, selectedId, selectedSlug]);
 
+  useEffect(() => {
+    if (selectedPackage && !editing) {
+      setDraft(draftFromPackage(selectedPackage));
+    }
+  }, [selectedPackage, editing]);
+
+  useEffect(() => {
+    setEditing(false);
+    setEditError("");
+    setEditMsg("");
+  }, [selectedPackage?.id]);
+
+  const savePackage = useMutation({
+    mutationFn: async () => {
+      if (!selectedPackage || !draft) throw new Error("Nothing to save");
+      let runProfile: Record<string, unknown> = {};
+      try {
+        runProfile = JSON.parse(draft.run_profile_json || "{}") as Record<string, unknown>;
+      } catch {
+        throw new Error("Run profile must be valid JSON");
+      }
+      const checklist = draft.checklist
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const steps = draft.connect_steps
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const metaKeys = draft.required_metadata_keys
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return api<ArchitecturePackage>(`/api/v1/architecture/packages/${selectedPackage.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          name: draft.name,
+          description: draft.description || null,
+          version: draft.version,
+          domain: draft.domain || null,
+          principle_slugs: draft.principle_slugs,
+          pattern_slugs: draft.pattern_slugs,
+          build_guide: { checklist },
+          connect_plan: {
+            connector_type: draft.connector_type || undefined,
+            base_url_hint: draft.base_url_hint || undefined,
+            steps,
+            secret_ref_hint: draft.secret_ref_hint || undefined,
+          },
+          run_profile: runProfile,
+          required_metadata_keys: metaKeys,
+          is_active: draft.is_active,
+        }),
+      });
+    },
+    onSuccess: (pkg) => {
+      setEditMsg("Package saved — conformance will use the updated practices.");
+      setEditing(false);
+      setSelectedId(pkg.id);
+      void qc.invalidateQueries({ queryKey: ["architecture-packages"] });
+      void qc.invalidateQueries({ queryKey: ["architecture-conformance"] });
+      void qc.invalidateQueries({ queryKey: ["mission-overview"] });
+    },
+    onError: (err) => {
+      setEditError(err instanceof Error ? err.message : "Save failed");
+    },
+  });
+
   const tabs: Array<{ id: Tab; label: string }> = [
     { id: "packages", label: "Packages" },
     { id: "principles", label: "Principles" },
@@ -75,6 +188,9 @@ export function ArchitectureStudioPage() {
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-[var(--ink-muted)]">
           <li>
             Choose a <button type="button" className="text-[var(--accent)] hover:underline" onClick={() => setTab("packages")}>package</button> that includes the principles you want (not one-by-one toggles).
+          </li>
+          <li>
+            Edit the package anytime to update practices, build checklist, connect plan, or run profile — seed reloads will not overwrite your changes.
           </li>
           <li>
             <span className="font-medium text-[var(--ink)]">Onboard</span> an existing agent or{" "}
@@ -211,6 +327,7 @@ export function ArchitectureStudioPage() {
                 type="button"
                 onClick={() => {
                   setSelectedId(pkg.id);
+                  setEditing(false);
                   const p = new URLSearchParams(params);
                   p.set("tab", "packages");
                   p.set("package", pkg.slug);
@@ -233,78 +350,311 @@ export function ArchitectureStudioPage() {
             )}
           </div>
 
-          {selectedPackage && (
+          {selectedPackage && draft && (
             <div className="rounded-2xl border border-[var(--line)] bg-white p-6 shadow-[var(--shadow-sm)]">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-[18px] font-semibold">{selectedPackage.name}</h2>
-                  <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
-                    {selectedPackage.description}
-                  </p>
+                <div className="min-w-0 flex-1">
+                  {editing ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <Field label="Name">
+                        <input
+                          className={inputClass}
+                          value={draft.name}
+                          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Version">
+                        <input
+                          className={inputClass}
+                          value={draft.version}
+                          onChange={(e) => setDraft({ ...draft, version: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Domain">
+                        <input
+                          className={inputClass}
+                          value={draft.domain}
+                          onChange={(e) => setDraft({ ...draft, domain: e.target.value })}
+                          placeholder="AD / AMS / QE / platform"
+                        />
+                      </Field>
+                      <label className="flex items-end gap-2 pb-2 text-[13px]">
+                        <input
+                          type="checkbox"
+                          checked={draft.is_active}
+                          onChange={(e) => setDraft({ ...draft, is_active: e.target.checked })}
+                        />
+                        Active package
+                      </label>
+                      <div className="sm:col-span-2">
+                        <Field label="Description">
+                          <textarea
+                            className={`${inputClass} min-h-[72px]`}
+                            value={draft.description}
+                            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                          />
+                        </Field>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <h2 className="text-[18px] font-semibold">{selectedPackage.name}</h2>
+                      <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
+                        {selectedPackage.description}
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] text-[var(--ink-muted)]">
+                        {selectedPackage.slug} · v{selectedPackage.version}
+                      </p>
+                    </>
+                  )}
                 </div>
-                <StatusBadge status={selectedPackage.domain ?? "package"} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={selectedPackage.domain ?? "package"} />
+                  {!editing ? (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setDraft(draftFromPackage(selectedPackage));
+                        setEditing(true);
+                        setEditError("");
+                        setEditMsg("");
+                      }}
+                    >
+                      Edit package
+                    </Button>
+                  ) : (
+                    <>
+                      <Button
+                        variant="ghost"
+                        onClick={() => {
+                          setEditing(false);
+                          setDraft(draftFromPackage(selectedPackage));
+                          setEditError("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        disabled={savePackage.isPending || !draft.name.trim()}
+                        onClick={() => {
+                          setEditError("");
+                          savePackage.mutate();
+                        }}
+                      >
+                        {savePackage.isPending ? "Saving…" : "Save changes"}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <div className="mt-5 flex flex-wrap gap-2">
-                <Link
-                  to={`/platforms?from_package=${encodeURIComponent(selectedPackage.slug)}`}
-                  className="inline-flex items-center rounded-full bg-[#1d1d1f] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
-                >
-                  Onboard existing (platform sync)
-                </Link>
-                <Link
-                  to={`/onboarding?from_package=${encodeURIComponent(selectedPackage.slug)}`}
-                  className="inline-flex items-center rounded-full border border-[var(--line)] bg-white px-4 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-muted)]"
-                >
-                  Build / register new agent
-                </Link>
-              </div>
-              <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
-                Onboard = sync AgentCore / cloud agents already running. Build = CI register or catalog for a
-                new deploy, with this package attached automatically.
-              </p>
+              {editError && <p className="mt-3 text-[13px] text-red-600">{editError}</p>}
+              {editMsg && !editing && (
+                <p className="mt-3 text-[13px] text-[var(--ink-muted)]">{editMsg}</p>
+              )}
+
+              {!editing && (
+                <>
+                  <div className="mt-5 flex flex-wrap gap-2">
+                    <Link
+                      to={`/platforms?from_package=${encodeURIComponent(selectedPackage.slug)}`}
+                      className="inline-flex items-center rounded-full bg-[#1d1d1f] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
+                    >
+                      Onboard existing (platform sync)
+                    </Link>
+                    <Link
+                      to={`/onboarding?from_package=${encodeURIComponent(selectedPackage.slug)}`}
+                      className="inline-flex items-center rounded-full border border-[var(--line)] bg-white px-4 py-2 text-[13px] font-medium text-[var(--ink)] hover:bg-[var(--bg-muted)]"
+                    >
+                      Build / register new agent
+                    </Link>
+                  </div>
+                  <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                    Onboard = sync AgentCore / cloud agents already running. Build = CI register or
+                    catalog for a new deploy, with this package attached automatically.
+                  </p>
+                </>
+              )}
 
               <div className="mt-6 grid gap-6 md:grid-cols-2">
                 <div>
                   <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
                     Build guide
                   </h3>
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px]">
-                    {(selectedPackage.build_guide.checklist ?? []).map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
+                  {editing ? (
+                    <Field label="Checklist (one step per line)">
+                      <textarea
+                        className={`${inputClass} mt-1 min-h-[120px] font-mono text-[12px]`}
+                        value={draft.checklist}
+                        onChange={(e) => setDraft({ ...draft, checklist: e.target.value })}
+                      />
+                    </Field>
+                  ) : (
+                    <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px]">
+                      {(selectedPackage.build_guide.checklist ?? []).map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <div>
                   <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
                     Connect plan
                   </h3>
-                  <p className="mt-2 font-mono text-[12px] text-[var(--ink-muted)]">
-                    {selectedPackage.connect_plan.connector_type}
-                    {selectedPackage.connect_plan.base_url_hint
-                      ? ` · ${selectedPackage.connect_plan.base_url_hint}`
-                      : ""}
-                  </p>
-                  <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px]">
-                    {(selectedPackage.connect_plan.steps ?? []).map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
+                  {editing ? (
+                    <div className="mt-2 space-y-3">
+                      <Field label="Connector type">
+                        <input
+                          className={inputClass}
+                          value={draft.connector_type}
+                          onChange={(e) => setDraft({ ...draft, connector_type: e.target.value })}
+                          placeholder="aws_bedrock_agentcore"
+                        />
+                      </Field>
+                      <Field label="Base URL hint">
+                        <input
+                          className={inputClass}
+                          value={draft.base_url_hint}
+                          onChange={(e) => setDraft({ ...draft, base_url_hint: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Secret hint">
+                        <input
+                          className={inputClass}
+                          value={draft.secret_ref_hint}
+                          onChange={(e) => setDraft({ ...draft, secret_ref_hint: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Steps (one per line)">
+                        <textarea
+                          className={`${inputClass} min-h-[88px] font-mono text-[12px]`}
+                          value={draft.connect_steps}
+                          onChange={(e) => setDraft({ ...draft, connect_steps: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="mt-2 font-mono text-[12px] text-[var(--ink-muted)]">
+                        {selectedPackage.connect_plan.connector_type}
+                        {selectedPackage.connect_plan.base_url_hint
+                          ? ` · ${selectedPackage.connect_plan.base_url_hint}`
+                          : ""}
+                      </p>
+                      <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px]">
+                        {(selectedPackage.connect_plan.steps ?? []).map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                 </div>
+              </div>
+
+              <div className="mt-6">
+                <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                  Principles in this package
+                </h3>
+                {editing ? (
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {(principles.data ?? []).map((p) => {
+                      const on = draft.principle_slugs.includes(p.slug);
+                      return (
+                        <label
+                          key={p.id}
+                          className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line-soft)] px-3 py-2 text-[12px]"
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={on}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...draft.principle_slugs, p.slug]
+                                : draft.principle_slugs.filter((s) => s !== p.slug);
+                              setDraft({ ...draft, principle_slugs: next });
+                            }}
+                          />
+                          <span>
+                            <span className="font-medium">{p.name}</span>
+                            <span className="block text-[var(--ink-muted)]">{p.severity}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                    {selectedPackage.principle_slugs.join(", ") || "—"}
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-6">
+                <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+                  Patterns
+                </h3>
+                {editing ? (
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {(patterns.data ?? []).map((pat) => {
+                      const on = draft.pattern_slugs.includes(pat.slug);
+                      return (
+                        <label
+                          key={pat.id}
+                          className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line-soft)] px-3 py-2 text-[12px]"
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={on}
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...draft.pattern_slugs, pat.slug]
+                                : draft.pattern_slugs.filter((s) => s !== pat.slug);
+                              setDraft({ ...draft, pattern_slugs: next });
+                            }}
+                          />
+                          <span className="font-medium">{pat.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                    {selectedPackage.pattern_slugs.join(", ") || "—"}
+                  </p>
+                )}
               </div>
 
               <div className="mt-6">
                 <h3 className="text-[13px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
                   Run profile
                 </h3>
-                <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-[var(--bg-muted)] p-3 font-mono text-[11px]">
-                  {JSON.stringify(selectedPackage.run_profile, null, 2)}
-                </pre>
-              </div>
-
-              <div className="mt-6 flex flex-wrap gap-4 text-[12px] text-[var(--ink-muted)]">
-                <span>Principles: {selectedPackage.principle_slugs.join(", ") || "—"}</span>
-                <span>Patterns: {selectedPackage.pattern_slugs.join(", ") || "—"}</span>
+                {editing ? (
+                  <div className="mt-2 space-y-3">
+                    <Field label="Required metadata keys (comma-separated)">
+                      <input
+                        className={inputClass}
+                        value={draft.required_metadata_keys}
+                        onChange={(e) =>
+                          setDraft({ ...draft, required_metadata_keys: e.target.value })
+                        }
+                        placeholder="arn, region"
+                      />
+                    </Field>
+                    <Field label="Run profile JSON">
+                      <textarea
+                        className={`${inputClass} min-h-[140px] font-mono text-[11px]`}
+                        value={draft.run_profile_json}
+                        onChange={(e) => setDraft({ ...draft, run_profile_json: e.target.value })}
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <pre className="mt-2 max-h-40 overflow-auto rounded-xl bg-[var(--bg-muted)] p-3 font-mono text-[11px]">
+                    {JSON.stringify(selectedPackage.run_profile, null, 2)}
+                  </pre>
+                )}
               </div>
             </div>
           )}
