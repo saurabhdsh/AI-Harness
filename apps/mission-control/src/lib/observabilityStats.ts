@@ -1,7 +1,14 @@
+import { formatTimelineSlotLabel, parseApiDate } from "./datetime";
 import type { Execution } from "./types";
 
 export type LatencyBucket = { label: string; count: number };
-export type TimelinePoint = { t: string; latency: number | null; ok: number; fail: number };
+export type TimelinePoint = {
+  t: string;
+  ts: number;
+  latency: number | null;
+  ok: number;
+  fail: number;
+};
 export type ObservabilityStats = {
   total: number;
   succeeded: number;
@@ -37,7 +44,7 @@ export function computeObservabilityStats(
 ): ObservabilityStats {
   const now = Date.now();
   const cutoff = now - windowMinutes * 60_000;
-  const rows = executions.filter((e) => new Date(e.created_at).getTime() >= cutoff);
+  const rows = executions.filter((e) => parseApiDate(e.created_at).getTime() >= cutoff);
 
   const succeeded = rows.filter((e) => e.status === "succeeded");
   const failed = rows.filter((e) => e.status === "failed");
@@ -77,7 +84,7 @@ export function computeObservabilityStats(
     const end = now - i * slotMs;
     const start = end - slotMs;
     const inSlot = rows.filter((e) => {
-      const t = new Date(e.created_at).getTime();
+      const t = parseApiDate(e.created_at).getTime();
       return t >= start && t < end;
     });
     // Prefer succeeded samples for the latency line so passed invokes are visible;
@@ -89,7 +96,8 @@ export function computeObservabilityStats(
       .filter((v): v is number => typeof v === "number" && Number.isFinite(v));
     const avg = lats.length ? lats.reduce((a, b) => a + b, 0) / lats.length : null;
     timeline.push({
-      t: new Date(end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      t: formatTimelineSlotLabel(end, windowMinutes),
+      ts: end,
       latency: avg == null ? null : Math.round(avg),
       ok: succeededInSlot.length,
       fail: inSlot.filter((e) => e.status === "failed").length,

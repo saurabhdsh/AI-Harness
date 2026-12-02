@@ -9,6 +9,7 @@ import {
   Cell,
   ComposedChart,
   Legend,
+  Line,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -26,6 +27,7 @@ import {
   StatusBadge,
 } from "../components/ui";
 import { api } from "../lib/api";
+import { formatLocalDateTime } from "../lib/datetime";
 import { computeObservabilityStats } from "../lib/observabilityStats";
 import type { Execution, Trace } from "../lib/types";
 
@@ -156,27 +158,40 @@ export function LiveObservatoryPage() {
 
           {/* Charts stack vertically on laptop, 2-col only on very wide */}
           <div className="mb-6 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-2">
-            <Panel title="Performance" subtitle="Latency over time · passed vs failed">
+            <Panel title="Performance" subtitle="Local time · latency line + passed/failed">
               <ChartFrame>
                 {stats.timeline.every((p) => p.latency == null && p.ok === 0 && p.fail === 0) ? (
                   <EmptyChart />
                 ) : (
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <ComposedChart data={stats.timeline} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                    <ComposedChart data={stats.timeline} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
                       <defs>
                         <linearGradient id="latFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor={CHART} stopOpacity={0.35} />
+                          <stop offset="0%" stopColor={CHART} stopOpacity={0.28} />
                           <stop offset="100%" stopColor={CHART} stopOpacity={0.02} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid stroke="#f2f2f7" vertical={false} />
-                      <XAxis dataKey="t" tick={{ fontSize: 10, fill: "#86868b" }} axisLine={false} tickLine={false} />
+                      <XAxis
+                        dataKey="t"
+                        interval="preserveStartEnd"
+                        minTickGap={28}
+                        tick={{ fontSize: 10, fill: "#86868b" }}
+                        axisLine={false}
+                        tickLine={false}
+                      />
                       <YAxis
                         yAxisId="latency"
                         tick={{ fontSize: 10, fill: "#86868b" }}
                         axisLine={false}
                         tickLine={false}
-                        width={36}
+                        width={40}
+                        label={{
+                          value: "ms",
+                          angle: -90,
+                          position: "insideLeft",
+                          style: { fill: "#86868b", fontSize: 10 },
+                        }}
                       />
                       <YAxis
                         yAxisId="count"
@@ -187,7 +202,13 @@ export function LiveObservatoryPage() {
                         tickLine={false}
                         width={28}
                       />
-                      <Tooltip contentStyle={tooltipStyle} />
+                      <Tooltip
+                        contentStyle={tooltipStyle}
+                        labelFormatter={(_, payload) => {
+                          const ts = payload?.[0]?.payload?.ts as number | undefined;
+                          return ts ? formatLocalDateTime(ts) : "";
+                        }}
+                      />
                       <Legend
                         verticalAlign="top"
                         height={24}
@@ -214,10 +235,21 @@ export function LiveObservatoryPage() {
                         yAxisId="latency"
                         type="monotone"
                         dataKey="latency"
+                        stroke="transparent"
+                        fill="url(#latFill)"
+                        connectNulls={false}
+                        legendType="none"
+                        tooltipType="none"
+                      />
+                      <Line
+                        yAxisId="latency"
+                        type="monotone"
+                        dataKey="latency"
                         name="Avg latency (ms)"
                         stroke={CHART}
-                        fill="url(#latFill)"
-                        strokeWidth={2}
+                        strokeWidth={2.5}
+                        dot={{ r: 3.5, fill: CHART, strokeWidth: 0 }}
+                        activeDot={{ r: 5 }}
                         connectNulls={false}
                       />
                     </ComposedChart>
@@ -370,7 +402,7 @@ export function LiveObservatoryPage() {
                   <div>
                     <div className="font-mono text-[12px]">{ex.id.slice(0, 10)}…</div>
                     <div className="text-[11px] text-[var(--ink-muted)]">
-                      agent {ex.agent_id.slice(0, 8)} · {new Date(ex.created_at).toLocaleString()}
+                      agent {ex.agent_id.slice(0, 8)} · {formatLocalDateTime(ex.created_at)}
                     </div>
                   </div>
                   <div className="text-right">
