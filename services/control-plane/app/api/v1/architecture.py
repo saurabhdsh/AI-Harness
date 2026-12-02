@@ -34,10 +34,9 @@ async def overview(db: DbSession, user: AuthUser) -> ArchitectureOverview:
     response_model=InvariantCatalog,
     summary="Invariant Governance Model — common controls for every agent",
 )
-async def list_invariants(user: AuthUser) -> InvariantCatalog:
-    """Tool-agnostic control floor. Package/run-profile checks are additive."""
-    _ = user
-    return architecture_service.invariant_catalog()
+async def list_invariants(db: DbSession, user: AuthUser) -> InvariantCatalog:
+    """Tool-agnostic control floor (enabled controls only). Edit in Governance Center."""
+    return await architecture_service.invariant_catalog(db, tenant_id=user.tenant_id)
 
 
 @router.post("/seed", response_model=SeedResult)

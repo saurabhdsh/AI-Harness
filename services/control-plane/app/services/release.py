@@ -93,6 +93,68 @@ def _allowed_transition(from_env: str, to_env: str, stages: list[dict[str, Any]]
     return True, ""
 
 
+async def _append_invariant_gate(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    agent: Agent,
+    gates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Apply Governance Center guardrails that block promote on invariant fail/warn."""
+    from app.services import architecture as architecture_service
+    from app.services import governance as governance_service
+
+    guardrails = await governance_service.get_guardrails(db, tenant_id=tenant_id)
+    if not (
+        guardrails.block_promote_on_invariant_fail
+        or guardrails.block_promote_on_invariant_warn
+    ):
+        gates.append(
+            {
+                "id": "invariant_governance",
+                "type": "invariant",
+                "required": False,
+                "status": "skipped",
+                "detail": "Invariant promote guardrail disabled in Governance Center",
+            }
+        )
+        return gates
+
+    report = await architecture_service.score_agent(
+        db, tenant_id=tenant_id, agent=agent
+    )
+    blocked = False
+    detail = (
+        f"Invariant score {report.invariant_score} ({report.invariant_status})"
+    )
+    if guardrails.block_promote_on_invariant_fail and report.invariant_status == "fail":
+        blocked = True
+        detail = (
+            f"Invariant Governance fail (score {report.invariant_score}) — "
+            "fix must-controls in Governance Center before promote"
+        )
+    elif guardrails.block_promote_on_invariant_warn and report.invariant_status in {
+        "fail",
+        "warn",
+    }:
+        blocked = True
+        detail = (
+            f"Invariant Governance {report.invariant_status} "
+            f"(score {report.invariant_score}) — guardrail blocks promote on warn/fail"
+        )
+
+    gates.append(
+        {
+            "id": "invariant_governance",
+            "type": "invariant",
+            "required": True,
+            "status": "failed" if blocked else "passed",
+            "detail": detail,
+        }
+    )
+    return gates
+
+
 def _build_gates(
     agent: Agent,
     stage: dict[str, Any],
@@ -243,6 +305,7 @@ async def create_promotion(
         require_evaluation=data.require_evaluation,
         require_approval=data.require_approval,
     )
+    gates = await _append_invariant_gate(db, tenant_id=tenant_id, agent=agent, gates=gates)
 
     # Block immediately if a required non-approval gate failed
     hard_fail = next(

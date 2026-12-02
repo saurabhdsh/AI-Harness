@@ -654,12 +654,41 @@ export type InvariantControlDef = {
   principle_slug: string;
   statement: string;
   applies_to: string;
+  enabled?: boolean;
+  builtin?: boolean;
 };
 
 export type InvariantCatalog = {
   name: string;
   summary: string;
   controls: InvariantControlDef[];
+};
+
+export type CustomGuardrailRule = {
+  id: string;
+  label: string;
+  severity: "must" | "should" | "may";
+  statement: string;
+  enabled: boolean;
+  check_type: "metadata" | "process";
+  metadata_key?: string | null;
+};
+
+export type GuardrailsConfig = {
+  block_promote_on_invariant_fail: boolean;
+  block_promote_on_invariant_warn: boolean;
+  require_eval_environments: string[];
+  require_domain: boolean;
+  custom_rules: CustomGuardrailRule[];
+};
+
+export type InvariantPolicy = {
+  name: string;
+  summary: string;
+  policy_id: string | null;
+  controls: InvariantControlDef[];
+  guardrails: GuardrailsConfig;
+  updated_at: string | null;
 };
 
 export type AgentConformanceReport = {

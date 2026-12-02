@@ -13,6 +13,7 @@ from app.api.v1 import (
     costs,
     evaluations,
     executions,
+    governance,
     health,
     mission,
     onboarding,
@@ -37,6 +38,7 @@ api_router.include_router(executions.router, prefix="/executions", tags=["execut
 api_router.include_router(traces.router, prefix="/traces", tags=["traces"])
 api_router.include_router(otel.router, prefix="/otel", tags=["otel"])
 api_router.include_router(approvals.router, prefix="/approvals", tags=["approvals"])
+api_router.include_router(governance.router, prefix="/governance", tags=["governance"])
 api_router.include_router(releases.router, prefix="/releases", tags=["releases"])
 api_router.include_router(audit.router, prefix="/audit-events", tags=["audit"])
 api_router.include_router(mission.router, prefix="/mission", tags=["mission"])

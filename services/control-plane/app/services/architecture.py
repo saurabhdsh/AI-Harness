@@ -632,81 +632,29 @@ async def attach_package_to_agent(
 
 
 # ---------------------------------------------------------------------------
-# Invariant Governance Model — tool-agnostic floor for every agent
+# Invariant Governance Model — tool-agnostic floor (editable in Governance)
 # ---------------------------------------------------------------------------
 
-_INVARIANT_CONTROLS: list[dict] = [
-    {
-        "id": "inv-owner",
-        "label": "Named owner",
-        "severity": "must",
-        "principle_slug": "identity-first",
-        "statement": "Every agent has a responsible owner in the registry.",
-    },
-    {
-        "id": "inv-risk",
-        "label": "Risk class declared",
-        "severity": "must",
-        "principle_slug": "identity-first",
-        "statement": "Every agent declares a risk class before it can be governed consistently.",
-    },
-    {
-        "id": "inv-identity",
-        "label": "Stable invoke identity",
-        "severity": "must",
-        "principle_slug": "identity-first",
-        "statement": "Every agent has external_id and/or invoke_url — build tool does not matter.",
-    },
-    {
-        "id": "inv-platform",
-        "label": "Platform / framework recorded",
-        "severity": "must",
-        "principle_slug": "runtime-portability",
-        "statement": "Origin platform and framework are recorded so KEEL stays tool-agnostic.",
-    },
-    {
-        "id": "inv-domain",
-        "label": "Domain boundary",
-        "severity": "should",
-        "principle_slug": "domain-boundaries",
-        "statement": "Domain (AD / AMS / QE / platform) is declared for scope and skill attachment.",
-    },
-    {
-        "id": "inv-observability",
-        "label": "Observability path",
-        "severity": "should",
-        "principle_slug": "observability-by-default",
-        "statement": "Agent has invoke evidence or a linked platform connection for Activity.",
-    },
-    {
-        "id": "inv-eval-gate",
-        "label": "Eval before promote environments",
-        "severity": "must",
-        "principle_slug": "eval-before-promote",
-        "statement": "Staging/production agents must have an evaluation status other than none.",
-    },
-    {
-        "id": "inv-destructive-governance",
-        "label": "Destructive actions under Governance",
-        "severity": "must",
-        "principle_slug": "human-approval-destructive",
-        "statement": "Delete-from-source and production promote are gated by Governance Center approvals.",
-    },
-]
 
+async def invariant_catalog(db: AsyncSession, *, tenant_id: UUID) -> InvariantCatalog:
+    from app.services import governance as governance_service
 
-def invariant_catalog() -> InvariantCatalog:
+    policy = await governance_service.get_invariant_policy(db, tenant_id=tenant_id)
     return InvariantCatalog(
+        name=policy.name,
+        summary=policy.summary,
         controls=[
             InvariantControlDef(
-                id=c["id"],
-                label=c["label"],
-                severity=c["severity"],  # type: ignore[arg-type]
-                principle_slug=c["principle_slug"],
-                statement=c["statement"],
+                id=c.id,
+                label=c.label,
+                severity=c.severity,
+                principle_slug=c.principle_slug,
+                statement=c.statement,
+                applies_to=c.applies_to,
             )
-            for c in _INVARIANT_CONTROLS
-        ]
+            for c in policy.controls
+            if c.enabled
+        ],
     )
 
 
@@ -790,158 +738,163 @@ async def _score_invariant_checks(
     agent: Agent,
     principles: dict[str, ArchitecturePrinciple],
 ) -> list[ConformanceCheck]:
+    from app.services import governance as governance_service
+
     def princ(slug: str) -> tuple[str | None, str | None]:
         p = principles.get(slug)
         if not p:
             return None, None
         return p.name, p.guidance
 
-    checks: list[ConformanceCheck] = []
+    policy = await governance_service.get_invariant_policy(db, tenant_id=tenant_id)
+    enabled = {c.id: c for c in policy.controls if c.enabled}
+    guardrails = policy.guardrails
+    promote_envs = {e.lower() for e in guardrails.require_eval_environments}
     env = (agent.environment or "").lower()
-    promote_envs = {"prod", "production", "staging", "stage"}
+    meta = agent.metadata_ or {}
+    checks: list[ConformanceCheck] = []
 
-    name_, guide = princ("identity-first")
-    checks.append(
-        _check(
-            "inv-owner",
-            "Named owner",
-            bool(agent.owner),
-            detail_pass=f"Owner: {agent.owner}",
-            detail_fail="Owner is missing — set an accountable owner on every agent",
-            principle_slug="identity-first",
-            principle_name=name_,
-            guidance=guide,
-            severity="must",
-            layer="invariant",
+    def add(
+        cid: str,
+        *,
+        ok: bool,
+        detail_pass: str,
+        detail_fail: str,
+        default_severity: str,
+        principle_slug: str,
+        force_severity: str | None = None,
+    ) -> None:
+        cfg = enabled.get(cid)
+        if cfg is None:
+            return
+        name_, guide = princ(principle_slug)
+        sev = force_severity or cfg.severity or default_severity
+        checks.append(
+            _check(
+                cid,
+                cfg.label,
+                ok,
+                detail_pass=detail_pass,
+                detail_fail=detail_fail,
+                principle_slug=principle_slug,
+                principle_name=name_,
+                guidance=guide or cfg.statement,
+                severity=sev,
+                layer="invariant",
+            )
         )
+
+    add(
+        "inv-owner",
+        ok=bool(agent.owner),
+        detail_pass=f"Owner: {agent.owner}",
+        detail_fail="Owner is missing — set an accountable owner on every agent",
+        default_severity="must",
+        principle_slug="identity-first",
     )
-    checks.append(
-        _check(
-            "inv-risk",
-            "Risk class declared",
-            bool(agent.risk_class),
-            detail_pass=f"risk_class={agent.risk_class}",
-            detail_fail="risk_class missing — required by Invariant Governance Model",
-            principle_slug="identity-first",
-            principle_name=name_,
-            guidance=guide,
-            severity="must",
-            layer="invariant",
-        )
+    add(
+        "inv-risk",
+        ok=bool(agent.risk_class),
+        detail_pass=f"risk_class={agent.risk_class}",
+        detail_fail="risk_class missing — required by Invariant Governance Model",
+        default_severity="must",
+        principle_slug="identity-first",
     )
     has_identity = bool(agent.external_id) or bool(agent.invoke_url)
-    checks.append(
-        _check(
-            "inv-identity",
-            "Stable invoke identity",
-            has_identity,
-            detail_pass=(
-                f"external_id={agent.external_id}"
-                if agent.external_id
-                else f"invoke_url={agent.invoke_url}"
-            ),
-            detail_fail="Need external_id and/or invoke_url — any build method must register a stable identity",
-            principle_slug="identity-first",
-            principle_name=name_,
-            guidance=guide,
-            severity="must",
-            layer="invariant",
-        )
+    add(
+        "inv-identity",
+        ok=has_identity,
+        detail_pass=(
+            f"external_id={agent.external_id}"
+            if agent.external_id
+            else f"invoke_url={agent.invoke_url}"
+        ),
+        detail_fail="Need external_id and/or invoke_url — any build method must register a stable identity",
+        default_severity="must",
+        principle_slug="identity-first",
     )
-
-    name_, guide = princ("runtime-portability")
-    checks.append(
-        _check(
-            "inv-platform",
-            "Platform / framework recorded",
-            bool(agent.platform) and bool(agent.framework),
-            detail_pass=f"{agent.platform} / {agent.framework}",
-            detail_fail="platform and framework must be recorded so governance stays tool-agnostic",
-            principle_slug="runtime-portability",
-            principle_name=name_,
-            guidance=guide,
-            severity="must",
-            layer="invariant",
-        )
+    add(
+        "inv-platform",
+        ok=bool(agent.platform) and bool(agent.framework),
+        detail_pass=f"{agent.platform} / {agent.framework}",
+        detail_fail="platform and framework must be recorded so governance stays tool-agnostic",
+        default_severity="must",
+        principle_slug="runtime-portability",
     )
-
-    name_, guide = princ("domain-boundaries")
-    checks.append(
-        _check(
-            "inv-domain",
-            "Domain boundary",
-            bool(agent.domain),
-            detail_pass=f"domain={agent.domain}",
-            detail_fail="Domain missing — declare AD / AMS / QE / platform (or equivalent)",
-            principle_slug="domain-boundaries",
-            principle_name=name_,
-            guidance=guide,
-            severity="should",
-            layer="invariant",
-        )
+    domain_required = guardrails.require_domain
+    add(
+        "inv-domain",
+        ok=bool(agent.domain) if domain_required else True,
+        detail_pass=f"domain={agent.domain}" if agent.domain else "Domain not required by guardrails",
+        detail_fail="Domain missing — declare AD / AMS / QE / platform (or equivalent)",
+        default_severity="should",
+        principle_slug="domain-boundaries",
     )
-
-    name_, guide = princ("observability-by-default")
     has_exec = await _agent_has_execution(db, tenant_id=tenant_id, agent_id=agent.id)
     obs_ok = has_exec or bool(agent.connection_id)
-    checks.append(
-        _check(
-            "inv-observability",
-            "Observability path",
-            obs_ok,
-            detail_pass=(
-                "Execution evidence recorded"
-                if has_exec
-                else "Linked to a platform connection for federated Activity"
-            ),
-            detail_fail="No invoke evidence and no platform connection — prove a run or sync path",
-            principle_slug="observability-by-default",
-            principle_name=name_,
-            guidance=guide,
-            severity="should",
-            layer="invariant",
-        )
+    add(
+        "inv-observability",
+        ok=obs_ok,
+        detail_pass=(
+            "Execution evidence recorded"
+            if has_exec
+            else "Linked to a platform connection for federated Activity"
+        ),
+        detail_fail="No invoke evidence and no platform connection — prove a run or sync path",
+        default_severity="should",
+        principle_slug="observability-by-default",
     )
-
-    name_, guide = princ("eval-before-promote")
     in_promote_env = env in promote_envs
     eval_ok = (not in_promote_env) or agent.evaluation_status not in (None, "", "none")
-    checks.append(
-        _check(
-            "inv-eval-gate",
-            "Eval before promote environments",
-            eval_ok,
-            detail_pass=(
-                f"evaluation_status={agent.evaluation_status}"
-                if in_promote_env
-                else f"environment={agent.environment or 'dev'} — eval gate not required yet"
-            ),
-            detail_fail="Staging/production agent still has evaluation_status=none — run Evaluation Lab",
-            principle_slug="eval-before-promote",
-            principle_name=name_,
-            guidance=guide,
-            severity="must" if in_promote_env else "should",
-            layer="invariant",
-        )
+    add(
+        "inv-eval-gate",
+        ok=eval_ok,
+        detail_pass=(
+            f"evaluation_status={agent.evaluation_status}"
+            if in_promote_env
+            else f"environment={agent.environment or 'dev'} — eval gate not required yet"
+        ),
+        detail_fail="Staging/production agent still has evaluation_status=none — run Evaluation Lab",
+        default_severity="must",
+        principle_slug="eval-before-promote",
+        force_severity="must" if in_promote_env else "should",
+    )
+    add(
+        "inv-destructive-governance",
+        ok=True,
+        detail_pass="Delete-from-source and production promote require Governance Center approval",
+        detail_fail="Destructive actions are not gated",
+        default_severity="must",
+        principle_slug="human-approval-destructive",
     )
 
-    name_, guide = princ("human-approval-destructive")
-    # System-level invariant: destructive lifecycle is always approval-gated in KEEL.
-    # Agents pass when they are registered under this control plane (always true here).
-    checks.append(
-        _check(
-            "inv-destructive-governance",
-            "Destructive actions under Governance",
-            True,
-            detail_pass="Delete-from-source and production promote require Governance Center approval",
-            detail_fail="Destructive actions are not gated",
-            principle_slug="human-approval-destructive",
-            principle_name=name_,
-            guidance=guide,
-            severity="must",
-            layer="invariant",
+    # Custom editable guardrail rules
+    for rule in guardrails.custom_rules:
+        if not rule.enabled:
+            continue
+        if rule.check_type == "metadata":
+            key = rule.metadata_key or rule.id
+            ok = key in meta and meta.get(key) not in (None, "", False)
+            detail_pass = f"metadata.{key} present"
+            detail_fail = f"metadata.{key} missing — required by custom guardrail"
+        else:
+            ok = True
+            detail_pass = f"Process guardrail active: {rule.statement}"
+            detail_fail = rule.statement
+        checks.append(
+            _check(
+                f"custom:{rule.id}",
+                rule.label,
+                ok,
+                detail_pass=detail_pass,
+                detail_fail=detail_fail,
+                principle_slug="human-approval-destructive",
+                principle_name="Custom guardrail",
+                guidance=rule.statement,
+                severity=rule.severity,
+                layer="invariant",
+            )
         )
-    )
     return checks
 
 

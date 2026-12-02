@@ -1,21 +1,26 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
   EmptyState,
   ErrorState,
+  Field,
   MetricCard,
   PageHeader,
   Skeleton,
   StatusBadge,
+  inputClass,
 } from "../components/ui";
 import { api } from "../lib/api";
 import type {
   Approval,
   AuditEvent,
+  CustomGuardrailRule,
   EstateConformanceSummary,
-  InvariantCatalog,
+  GuardrailsConfig,
+  InvariantControlDef,
+  InvariantPolicy,
 } from "../lib/types";
 
 type Tab = "invariants" | "approvals" | "audit";
@@ -23,6 +28,12 @@ type Tab = "invariants" | "approvals" | "audit";
 export function GovernancePage() {
   const qc = useQueryClient();
   const [tab, setTab] = useState<Tab>("invariants");
+  const [editing, setEditing] = useState(false);
+  const [controls, setControls] = useState<InvariantControlDef[]>([]);
+  const [guardrails, setGuardrails] = useState<GuardrailsConfig | null>(null);
+  const [evalEnvsText, setEvalEnvsText] = useState("");
+  const [saveMsg, setSaveMsg] = useState("");
+  const [saveError, setSaveError] = useState("");
 
   const approvals = useQuery({
     queryKey: ["approvals"],
@@ -32,14 +43,21 @@ export function GovernancePage() {
     queryKey: ["audit-events"],
     queryFn: () => api<AuditEvent[]>("/api/v1/audit-events?limit=50"),
   });
-  const invariants = useQuery({
-    queryKey: ["architecture-invariants"],
-    queryFn: () => api<InvariantCatalog>("/api/v1/architecture/invariants"),
+  const policy = useQuery({
+    queryKey: ["governance-invariants"],
+    queryFn: () => api<InvariantPolicy>("/api/v1/governance/invariants"),
   });
   const conformance = useQuery({
     queryKey: ["architecture-conformance"],
     queryFn: () => api<EstateConformanceSummary>("/api/v1/architecture/conformance"),
   });
+
+  useEffect(() => {
+    if (!policy.data || editing) return;
+    setControls(policy.data.controls.map((c) => ({ ...c })));
+    setGuardrails({ ...policy.data.guardrails, custom_rules: [...policy.data.guardrails.custom_rules] });
+    setEvalEnvsText(policy.data.guardrails.require_eval_environments.join(", "));
+  }, [policy.data, editing]);
 
   const decide = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "approved" | "rejected" }) =>
@@ -56,6 +74,45 @@ export function GovernancePage() {
     },
   });
 
+  const savePolicy = useMutation({
+    mutationFn: async () => {
+      if (!guardrails) throw new Error("Guardrails not loaded");
+      const envs = evalEnvsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return api<InvariantPolicy>("/api/v1/governance/invariants", {
+        method: "PUT",
+        body: JSON.stringify({
+          controls: controls.map((c) => ({
+            id: c.id,
+            enabled: c.enabled !== false,
+            severity: c.severity,
+            statement: c.statement,
+            label: c.label,
+          })),
+          guardrails: {
+            ...guardrails,
+            require_eval_environments: envs,
+          },
+          custom_rules: guardrails.custom_rules,
+        }),
+      });
+    },
+    onSuccess: () => {
+      setEditing(false);
+      setSaveError("");
+      setSaveMsg("Controls and guardrails saved — scoring and promote gates updated.");
+      void qc.invalidateQueries({ queryKey: ["governance-invariants"] });
+      void qc.invalidateQueries({ queryKey: ["architecture-invariants"] });
+      void qc.invalidateQueries({ queryKey: ["architecture-conformance"] });
+      void qc.invalidateQueries({ queryKey: ["agent-conformance"] });
+    },
+    onError: (err) => {
+      setSaveError(err instanceof Error ? err.message : "Save failed");
+    },
+  });
+
   const failingAgents = useMemo(() => {
     const rows = conformance.data?.agents ?? [];
     return rows
@@ -69,12 +126,47 @@ export function GovernancePage() {
     { id: "audit", label: "Audit" },
   ];
 
+  const updateControl = (id: string, patch: Partial<InvariantControlDef>) => {
+    setControls((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+  };
+
+  const addCustomRule = () => {
+    if (!guardrails) return;
+    const id = `rule-${Date.now().toString(36)}`;
+    const rule: CustomGuardrailRule = {
+      id,
+      label: "New guardrail",
+      severity: "should",
+      statement: "Describe the rule operators must follow.",
+      enabled: true,
+      check_type: "process",
+      metadata_key: null,
+    };
+    setGuardrails({ ...guardrails, custom_rules: [...guardrails.custom_rules, rule] });
+  };
+
+  const updateCustomRule = (id: string, patch: Partial<CustomGuardrailRule>) => {
+    if (!guardrails) return;
+    setGuardrails({
+      ...guardrails,
+      custom_rules: guardrails.custom_rules.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+    });
+  };
+
+  const removeCustomRule = (id: string) => {
+    if (!guardrails) return;
+    setGuardrails({
+      ...guardrails,
+      custom_rules: guardrails.custom_rules.filter((r) => r.id !== id),
+    });
+  };
+
   return (
     <div>
       <PageHeader
         eyebrow="Control"
         title="Governance Center"
-        subtitle="Invariant Governance Model — one common control floor for every agent, plus approvals and audit."
+        subtitle="Dictate invariant controls and guardrails for every agent, plus approvals and audit."
       />
 
       <div className="mb-6 flex flex-wrap gap-2">
@@ -96,26 +188,65 @@ export function GovernancePage() {
 
       {tab === "invariants" && (
         <section className="space-y-8">
-          <div className="rounded-2xl border border-[var(--line)] bg-[var(--bg-muted)] px-5 py-4 text-[13px] text-[var(--ink)]">
-            <div className="font-semibold">
-              {invariants.data?.name ?? "Invariant Governance Model"}
+          <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--bg-muted)] px-5 py-4">
+            <div className="min-w-0 flex-1 text-[13px] text-[var(--ink)]">
+              <div className="font-semibold">{policy.data?.name ?? "Invariant Governance Model"}</div>
+              <p className="mt-1 text-[var(--ink-muted)]">
+                {policy.data?.summary ??
+                  "One common set of controls every agent must meet. Edit rules and guardrails below."}
+              </p>
+              <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                Package checks in{" "}
+                <Link to="/architecture" className="text-[var(--accent)] hover:underline">
+                  Applied Architecture
+                </Link>{" "}
+                stay additive. Disable a control or change severity here to retune the floor.
+              </p>
             </div>
-            <p className="mt-1 text-[var(--ink-muted)]">
-              {invariants.data?.summary ??
-                "One common set of controls every agent must meet, whichever tool or method it was built with."}
-            </p>
-            <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
-              Package / pattern checks in{" "}
-              <Link to="/architecture" className="text-[var(--accent)] hover:underline">
-                Applied Architecture
-              </Link>{" "}
-              are additive on top of this floor — LangGraph, AgentCore, Copilot, and REST all share the same invariants.
-            </p>
+            <div className="flex flex-wrap gap-2">
+              {!editing ? (
+                <Button
+                  onClick={() => {
+                    setEditing(true);
+                    setSaveMsg("");
+                    setSaveError("");
+                  }}
+                >
+                  Edit controls
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      setEditing(false);
+                      setSaveError("");
+                      if (policy.data) {
+                        setControls(policy.data.controls.map((c) => ({ ...c })));
+                        setGuardrails({
+                          ...policy.data.guardrails,
+                          custom_rules: [...policy.data.guardrails.custom_rules],
+                        });
+                        setEvalEnvsText(policy.data.guardrails.require_eval_environments.join(", "));
+                      }
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button disabled={savePolicy.isPending} onClick={() => savePolicy.mutate()}>
+                    {savePolicy.isPending ? "Saving…" : "Save rules"}
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
 
-          {(conformance.isLoading || invariants.isLoading) && <Skeleton className="h-32" />}
+          {saveError && <p className="text-[13px] text-red-600">{saveError}</p>}
+          {saveMsg && !editing && <p className="text-[13px] text-[var(--ink-muted)]">{saveMsg}</p>}
+
+          {(conformance.isLoading || policy.isLoading) && <Skeleton className="h-32" />}
           {conformance.isError && <ErrorState error={conformance.error} />}
-          {invariants.isError && <ErrorState error={invariants.error} />}
+          {policy.isError && <ErrorState error={policy.error} />}
 
           {conformance.data && (
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -143,39 +274,266 @@ export function GovernancePage() {
           )}
 
           <div>
-            <h2 className="mb-3 text-[15px] font-semibold">Common control catalog</h2>
-            {invariants.data && (
-              <div className="overflow-hidden rounded-2xl border border-[var(--line)] bg-white">
-                <table className="w-full text-left text-[13px]">
-                  <thead className="border-b border-[var(--line)] bg-[var(--bg-muted)] text-[11px] uppercase tracking-[0.12em] text-[var(--ink-muted)]">
-                    <tr>
-                      <th className="px-4 py-3">Control</th>
-                      <th className="px-4 py-3">Severity</th>
-                      <th className="px-4 py-3">Principle</th>
-                      <th className="px-4 py-3">Statement</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {invariants.data.controls.map((c) => (
-                      <tr key={c.id} className="border-b border-[var(--line-soft)] last:border-0">
-                        <td className="px-4 py-3">
-                          <div className="font-medium">{c.label}</div>
+            <h2 className="mb-3 text-[15px] font-semibold">Controls</h2>
+            <div className="space-y-3">
+              {controls.map((c) => (
+                <div
+                  key={c.id}
+                  className={`rounded-2xl border bg-white px-4 py-3 shadow-[var(--shadow-sm)] ${
+                    c.enabled === false ? "border-dashed border-[var(--line)] opacity-70" : "border-[var(--line)]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      {editing ? (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field label="Label">
+                            <input
+                              className={inputClass}
+                              value={c.label}
+                              onChange={(e) => updateControl(c.id, { label: e.target.value })}
+                            />
+                          </Field>
+                          <Field label="Severity">
+                            <select
+                              className={inputClass}
+                              value={c.severity}
+                              onChange={(e) =>
+                                updateControl(c.id, {
+                                  severity: e.target.value as InvariantControlDef["severity"],
+                                })
+                              }
+                            >
+                              <option value="must">must</option>
+                              <option value="should">should</option>
+                              <option value="may">may</option>
+                            </select>
+                          </Field>
+                          <div className="sm:col-span-2">
+                            <Field label="Rule / statement">
+                              <textarea
+                                className={`${inputClass} min-h-[64px]`}
+                                value={c.statement}
+                                onChange={(e) => updateControl(c.id, { statement: e.target.value })}
+                              />
+                            </Field>
+                          </div>
+                          <label className="flex items-center gap-2 text-[13px]">
+                            <input
+                              type="checkbox"
+                              checked={c.enabled !== false}
+                              onChange={(e) => updateControl(c.id, { enabled: e.target.checked })}
+                            />
+                            Enabled (include in scoring)
+                          </label>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="font-medium text-[13px]">{c.label}</div>
                           <div className="font-mono text-[11px] text-[var(--ink-muted)]">{c.id}</div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusBadge status={c.severity} />
-                        </td>
-                        <td className="px-4 py-3 font-mono text-[11px] text-[var(--ink-muted)]">
-                          {c.principle_slug}
-                        </td>
-                        <td className="px-4 py-3 text-[var(--ink-muted)]">{c.statement}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                          <p className="mt-1 text-[12px] text-[var(--ink-muted)]">{c.statement}</p>
+                        </>
+                      )}
+                    </div>
+                    {!editing && (
+                      <div className="flex flex-wrap gap-2">
+                        <StatusBadge status={c.severity} />
+                        <StatusBadge status={c.enabled === false ? "skipped" : "pass"} />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
+
+          {guardrails && (
+            <div>
+              <h2 className="mb-3 text-[15px] font-semibold">Guardrails</h2>
+              <div className="space-y-3 rounded-2xl border border-[var(--line)] bg-white p-4 shadow-[var(--shadow-sm)]">
+                <label className="flex items-start gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    disabled={!editing}
+                    checked={guardrails.block_promote_on_invariant_fail}
+                    onChange={(e) =>
+                      setGuardrails({
+                        ...guardrails,
+                        block_promote_on_invariant_fail: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>
+                    <span className="font-medium">Block promote on invariant fail</span>
+                    <span className="block text-[12px] text-[var(--ink-muted)]">
+                      Release Command cannot promote agents that fail must-controls.
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    disabled={!editing}
+                    checked={guardrails.block_promote_on_invariant_warn}
+                    onChange={(e) =>
+                      setGuardrails({
+                        ...guardrails,
+                        block_promote_on_invariant_warn: e.target.checked,
+                      })
+                    }
+                  />
+                  <span>
+                    <span className="font-medium">Block promote on invariant warn</span>
+                    <span className="block text-[12px] text-[var(--ink-muted)]">
+                      Stricter — should-gaps also block promotion.
+                    </span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 text-[13px]">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    disabled={!editing}
+                    checked={guardrails.require_domain}
+                    onChange={(e) =>
+                      setGuardrails({ ...guardrails, require_domain: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <span className="font-medium">Require domain on every agent</span>
+                    <span className="block text-[12px] text-[var(--ink-muted)]">
+                      Turns the domain boundary control on or softens it when off.
+                    </span>
+                  </span>
+                </label>
+                <Field label="Environments that require eval (comma-separated)">
+                  <input
+                    className={inputClass}
+                    disabled={!editing}
+                    value={evalEnvsText}
+                    onChange={(e) => setEvalEnvsText(e.target.value)}
+                    placeholder="staging, prod, production"
+                  />
+                </Field>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14px] font-semibold">Custom rules</h3>
+                {editing && (
+                  <Button variant="ghost" onClick={addCustomRule}>
+                    Add rule
+                  </Button>
+                )}
+              </div>
+              {guardrails.custom_rules.length === 0 && (
+                <p className="mt-2 text-[12px] text-[var(--ink-muted)]">
+                  No custom rules yet. Add process reminders or metadata-key checks.
+                </p>
+              )}
+              <div className="mt-2 space-y-2">
+                {guardrails.custom_rules.map((r) => (
+                  <div
+                    key={r.id}
+                    className="rounded-xl border border-[var(--line)] bg-white px-4 py-3"
+                  >
+                    {editing ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="Label">
+                          <input
+                            className={inputClass}
+                            value={r.label}
+                            onChange={(e) => updateCustomRule(r.id, { label: e.target.value })}
+                          />
+                        </Field>
+                        <Field label="Severity">
+                          <select
+                            className={inputClass}
+                            value={r.severity}
+                            onChange={(e) =>
+                              updateCustomRule(r.id, {
+                                severity: e.target.value as CustomGuardrailRule["severity"],
+                              })
+                            }
+                          >
+                            <option value="must">must</option>
+                            <option value="should">should</option>
+                            <option value="may">may</option>
+                          </select>
+                        </Field>
+                        <Field label="Check type">
+                          <select
+                            className={inputClass}
+                            value={r.check_type}
+                            onChange={(e) =>
+                              updateCustomRule(r.id, {
+                                check_type: e.target.value as CustomGuardrailRule["check_type"],
+                              })
+                            }
+                          >
+                            <option value="process">Process reminder (always documented)</option>
+                            <option value="metadata">Require agent metadata key</option>
+                          </select>
+                        </Field>
+                        {r.check_type === "metadata" && (
+                          <Field label="Metadata key">
+                            <input
+                              className={inputClass}
+                              value={r.metadata_key ?? ""}
+                              onChange={(e) =>
+                                updateCustomRule(r.id, { metadata_key: e.target.value })
+                              }
+                              placeholder="e.g. data_classification"
+                            />
+                          </Field>
+                        )}
+                        <div className="sm:col-span-2">
+                          <Field label="Statement">
+                            <textarea
+                              className={`${inputClass} min-h-[56px]`}
+                              value={r.statement}
+                              onChange={(e) => updateCustomRule(r.id, { statement: e.target.value })}
+                            />
+                          </Field>
+                        </div>
+                        <label className="flex items-center gap-2 text-[13px]">
+                          <input
+                            type="checkbox"
+                            checked={r.enabled}
+                            onChange={(e) => updateCustomRule(r.id, { enabled: e.target.checked })}
+                          />
+                          Enabled
+                        </label>
+                        <button
+                          type="button"
+                          className="justify-self-end text-[12px] text-red-600 hover:underline"
+                          onClick={() => removeCustomRule(r.id)}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-[13px] font-medium">{r.label}</div>
+                          <p className="mt-1 text-[12px] text-[var(--ink-muted)]">{r.statement}</p>
+                          <p className="mt-1 font-mono text-[11px] text-[var(--ink-muted)]">
+                            {r.check_type}
+                            {r.metadata_key ? ` · ${r.metadata_key}` : ""}
+                          </p>
+                        </div>
+                        <div className="flex gap-2">
+                          <StatusBadge status={r.severity} />
+                          <StatusBadge status={r.enabled ? "pass" : "skipped"} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div>
             <h2 className="mb-3 text-[15px] font-semibold">Agents vs invariants</h2>
@@ -227,15 +585,6 @@ export function GovernancePage() {
                 })}
               </div>
             )}
-            {conformance.data && conformance.data.agents.length > 0 && failingAgents.length > 0 && (
-              <p className="mt-3 text-[12px] text-[var(--ink-muted)]">
-                Showing {failingAgents.length} of {conformance.data.total_agents} agents with
-                invariant gaps. Full estate view:{" "}
-                <Link to="/architecture?tab=conformance" className="text-[var(--accent)] hover:underline">
-                  Applied Architecture → Conformance
-                </Link>
-              </p>
-            )}
           </div>
         </section>
       )}
@@ -244,7 +593,7 @@ export function GovernancePage() {
         <section>
           <h2 className="mb-3 text-[15px] font-semibold">Approvals</h2>
           <p className="mb-4 text-[12px] text-[var(--ink-muted)]">
-            Destructive lifecycle (delete-from-source, production promote) is gated here — invariant{" "}
+            Destructive lifecycle is gated here — invariant{" "}
             <span className="font-mono">inv-destructive-governance</span>.
           </p>
           {approvals.isLoading && <Skeleton className="h-32" />}
